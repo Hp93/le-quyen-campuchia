@@ -1,0 +1,98 @@
+# Campuchia delivery plan
+
+Build one epic at a time. Each row describes a usable result and a test that can run without later features. The order is recommended. Use the [product spec](Bill-Sharing-Spec-v0.2.md) for business rules and the [mockup](mockups/index.html) for Vietnamese screens.
+
+| Milestone | Epics | What you can do |
+| --- | --- | --- |
+| Private calculator | E01 | Split a bill and verify everyone’s share in one session. |
+| First release for friends | E02–E04 | Save an event, share the breakdown and confirm payments manually. |
+| Corrections | E05 | Safely revise bills after people have paid. |
+| Bank payments | E06–E09 | Configure the recipient, issue QRs, confirm transfers and resolve exceptions. |
+
+## E01 · Split one bill
+
+**Deliver** a single-session calculator with the host, named friends and editable expenses. The host pays every expense. Start with everyone selected, allow any nonempty subset and keep new members out of earlier expenses. Show each person’s breakdown, the host’s share, rounding costs and total to collect.
+
+**Start here**
+
+- [ ] Add the host once, then add Lan, Minh and An. Reject blank or duplicate names.
+- [ ] Add, edit and delete expenses. Require positive whole VND, a label and at least one participant. Offer select all, clear all and an individual share preview.
+- [ ] Split each expense separately. Round down each share and assign the entire remainder to the host, even if excluded.
+- [ ] Verify the examples below with automated calculation tests and the Vietnamese UI. No sign-in, persistence, links or payment setup is needed.
+
+| Acceptance example | Expected result |
+| --- | --- |
+| Lunch 600,000 for all four, karaoke 360,000 without An, ice cream 80,000 for Lan and Minh | Total 1,040,000. Host 270,000. Lan and Minh 310,000 each. An 150,000. Collect 770,000. |
+| Split 100,000 among the three friends only | Each owes 33,333. Host absorbs 1. Collect 99,999. |
+
+## E02 · Save and manage private events
+
+**Deliver** owner-only Google sign-in, sign-out, server-saved drafts and the responsive **Sự kiện** table. Show name, ID, date, members, totals, settlement progress and status as available. Default to today in Vietnam. Suggest a unique four-character event ID. Assign stable member IDs, reserving `000` for the host. Recheck expenses on the server and surface save failures.
+
+**Test** with two Google identities and the E01 example. Only the owner can read or change drafts. Reload and reopen the draft with the same totals. Rename Minh, remove An and add a new friend. Minh keeps `002` and An’s ID stays retired.
+
+## E03 · Publish a read-only friend page
+
+**Deliver** a preview, visibility warning, publication and a revocable link with copy and device sharing. Lock the event ID on publication. Show the event name, date, member count, number still to pay, overall status, last update and expandable rows. Anyone with the link can inspect everyone’s breakdown. Keep host tools and private records out of shared responses.
+
+**Test** with a saved event and a sample payment for Lan. On two signed-out phones, see four members, two still to pay and **Đang diễn ra**. The host row is gray, Lan green and Minh and An amber with **Cần thanh toán**. Reject guest writes. Revoke the link and verify both browsers lose access on refresh. No payment service is required.
+
+## E04 · Record payments manually
+
+**Deliver** host confirmation of full cash or verified bank payments with method, time, required private reason and an auditable reversal. Update the host totals and friend rows. Show **Đã hoàn tất** only when no payment, refund or review remains.
+
+**Test** on the published example. Reject an empty reason. Confirm Lan’s 310,000 twice with the same submission. Record one receipt, show **✓ Đã thanh toán** and leave 460,000 to collect. Settle everyone, then reverse Lan’s receipt. Only Lan reopens. Guests never see the reason.
+
+**Release checkpoint** — E01–E04 support a complete manual workflow. Friends pay outside the app. Keep published bills fixed until E05 and hide QR actions until the bank workflow is ready.
+
+## E05 · Correct published bills and record refunds
+
+**Deliver** a before-and-after preview for edits to expenses and participants, including settled events. Keep the previous publication visible until confirmation and retain the same link, identities and receipts. Track amounts to collect and refund separately. Record full refunds sent outside the app with a reason and history.
+
+**Test** from two copies of the example after Lan pays. Adding a 120,000 taxi for the host, Lan and Minh reopens 40,000 for Lan. Reducing karaoke to 270,000 instead creates a 30,000 refund. Highlight the host and Lan until the refund is recorded. If Lan’s share later becomes 300,000, collect only 20,000.
+
+## E06 · Configure and test TPBank and SePay
+
+**Deliver** owner-only **Tài khoản nhận tiền** with editable beneficiary and account number, a reveal toggle, separate test/live API tokens and webhook secrets kept server-side. Bank linking stays outside Campuchia. Provide **Kiểm tra tài khoản** and **Kiểm tra SePay**. Report API access and signed webhook delivery separately.
+
+**Test** without an event using a sandbox account and test callback. Preserve leading zeros and remask on close. Simulate an incorrect account, invalid token and missing callback independently. Changing the recipient or environment invalidates verification. Tests never settle a bill.
+
+## E07 · Issue a payment QR for one person
+
+**Deliver** viewable and downloadable VietQR requests using a verified destination, exact amount and fixed message. Any link holder can open an eligible QR. Fetch current data first. Block offline, revoked, settled, disputed or stale requests. Preserve unchanged requests and replace affected ones after a balance or destination change.
+
+**Test** with a verified sandbox recipient and two equal balances. Decode both QRs. Lan gets `CPCTAP100101`, Minh gets `CPCTAP100201`. Reopening preserves the code. Changing only Minh’s balance advances his code to `CPCTAP100202`. A manual confirmation closes the open QR. Keep this delivery in test mode.
+
+## E08 · Confirm incoming transfers automatically
+
+**Deliver** signed SePay webhook processing, durable receipts, duplicate protection and recovery by replay. Validate destination, direction, full request reference and exact amount. Hold exceptions for review. Refresh payment views on focus, every five seconds and on demand. Remove paid QRs from all views.
+
+**Test** with signed sample deliveries and a saved request. Replay one payment concurrently and with browsers closed. Accept it once. Reject invalid signatures and unrelated transfers. A late callback after manual confirmation cannot double-credit. Race an edit against payment and verify the final balance and receipt history agree.
+
+## E09 · Resolve incorrect or duplicate transfers
+
+**Deliver** a private review queue for wrong amounts, retired codes, duplicates and ambiguous receipts. Show **Đang kiểm tra** in purple and suspend the affected QR. Resolve outside the app, then record full settlement or return of the incorrect transfer with a private audit trail. Never combine partial transfers or guess an unidentified payer.
+
+**Test** with saved review cases. Against 310,000, receiving 200,000 then 110,000 never auto-settles. Test both outcomes independently. Full settlement credits 310,000 once. Returning the incorrect funds creates a fresh request for the full outstanding amount. An old QR cannot settle it.
+
+## Release checks
+
+- Every screen uses Vietnamese, readable whole-VND amounts and keyboard-accessible controls. Verify long names at 360 px. Pair full-row colors with labels and icons.
+- Test each epic with saved examples or simulated inputs. Repeat cross-epic checks when both parts exist. Keep live collection disabled until the account, API, signed callback, QR and exception paths pass together. Use a host-approved live test before launch.
+- Leave multiple payers, unequal splits, other currencies and transfers initiated by the app outside this plan.
+
+### Acceptance coverage
+
+Numbers refer to section 8 of the spec. Repeated numbers identify checks that span deliveries.
+
+| Epic | Spec tests |
+| --- | --- |
+| E01 | 02 (calculation), 03–05, 21–22 |
+| E02 | 01, 02 (reload), 23, 28–29, 33 |
+| E03 | 06, 18, 20, 26, 28–29 |
+| E04 | 15, 19, 26 |
+| E05 | 11–13, 17, 19, 27 |
+| E06 | 30–32 |
+| E07 | 06–07, 11–12, 18, 20, 28, 30, 32–33 |
+| E08 | 08, 15–17, 34 |
+| E09 | 09–10, 14, 24–25, 34 |
