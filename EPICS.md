@@ -15,10 +15,10 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 **Start here**
 
-- [ ] Add the host once, then add Lan, Minh and An. Reject blank or duplicate names.
-- [ ] Add, edit and delete expenses. Require positive whole VND, a label and at least one participant. Offer select all, clear all and an individual share preview.
-- [ ] Split each expense separately. Round down each share and assign the entire remainder to the host, even if excluded.
-- [ ] Verify the examples below with automated calculation tests and the Vietnamese UI. No sign-in, persistence, links or payment setup is needed.
+- [x] Add the host once, then add Lan, Minh and An. Reject blank or duplicate names.
+- [x] Add, edit and delete expenses. Require positive whole VND, a label and at least one participant. Offer select all, clear all and an individual share preview.
+- [x] Split each expense separately. Round down each share and assign the entire remainder to the host, even if excluded.
+- [x] Verify the examples below with automated calculation tests and the Vietnamese UI. No sign-in, persistence, links or payment setup is needed.
 
 | Acceptance example | Expected result |
 | --- | --- |

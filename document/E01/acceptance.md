@@ -1,6 +1,6 @@
 # E01 · Acceptance checks
 
-[Solution](solution.md) · [Epic](../../EPICS.md) · [Product acceptance tests](../../Bill-Sharing-Spec-v0.2.md#8-acceptance-tests)
+[Solution](solution.md) · [Epic](../../EPICS.md) · [Product acceptance tests](../../Bill-Sharing-Spec-v0.2.md#8-acceptance-tests) · [Execution results](results.md)
 
 These are planned checks. Run each calculation case through the C# calculator and the HTTP endpoint. Repeat the numbered cases in the Vietnamese UI. Use **Hùng** as the host, then add **Lan**, **Minh** and **An** in that order. Each case starts with an empty expense list unless it explicitly edits another case.
 

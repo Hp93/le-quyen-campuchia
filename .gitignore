@@ -1,0 +1,35 @@
+# .NET build and publish outputs
+[Bb]in/
+[Oo]bj/
+[Aa]rtifacts/
+[Pp]ublish/
+*.binlog
+
+# Visual Studio, Rider and per-user settings
+.vs/
+.idea/
+*.suo
+*.user
+*.rsuser
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+*.pubxml.user
+
+# NuGet packages and local caches
+[Pp]ackages/
+*.nupkg
+*.snupkg
+
+# Test results and code coverage
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage.cobertura.xml
+coverage.opencover.xml
+
+# Python acceptance checks
+__pycache__/
+*.py[cod]
+.venv/

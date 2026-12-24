@@ -1,0 +1,9 @@
+**
+!src/
+!src/Campuchia/
+!src/Campuchia/*.cs
+!src/Campuchia/*.csproj
+!src/Campuchia/wwwroot/
+!src/Campuchia/wwwroot/**
+**/bin/
+**/obj/
