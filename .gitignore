@@ -1,4 +1,5 @@
 # .NET build and publish outputs
+App_Data/
 [Bb]in/
 [Oo]bj/
 [Aa]rtifacts/

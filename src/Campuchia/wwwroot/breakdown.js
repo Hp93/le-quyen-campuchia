@@ -15,7 +15,7 @@ export function moneyLine(label, value) {
   return line;
 }
 
-export function renderBill({ bill, result }, editExpense) {
+export function renderBill({ bill, result }, editExpense, editMember) {
   const expanded = new Set(Array.from(byId("shares").querySelectorAll("details[open]"), d => d.dataset.id));
   const names = new Map(bill.members.map(m => [m.id, m.name]));
   const splits = new Map(result.splits.map(s => [s.expenseId, s]));
@@ -28,8 +28,11 @@ export function renderBill({ bill, result }, editExpense) {
   byId("collect").textContent = money(result.collectVnd);
 
   byId("roster").replaceChildren(...bill.members.map(m => {
-    const chip = element("span", m.name, "person");
-    if (m.id === bill.hostId) chip.append(element("span", " · Chủ nhóm", "host-tag"));
+    if (m.id === bill.hostId) return element("span", m.name + " (Bạn) · " + m.code, "person host-tag");
+    const chip = element("button", m.name, "person");
+    chip.append(element("span", " · " + m.code, "member-code"));
+    chip.setAttribute("aria-label", "Sửa thành viên " + m.name + " · " + m.code);
+    chip.onclick = () => editMember(m);
     return chip;
   }));
 
@@ -40,7 +43,7 @@ export function renderBill({ bill, result }, editExpense) {
     row.setAttribute("aria-label", "Sửa khoản chi " + e.label);
     const label = element("span", e.label, "wrap");
     label.append(element("small", e.participantIds.length + " người · Sửa khoản chi"));
-    row.append(label, element("span", money(e.amountVnd), "amount"));
+    row.append(label, element("span", money(e.amount), "amount"));
     row.onclick = () => editExpense(e);
     return row;
   }));
@@ -62,7 +65,7 @@ export function renderBill({ bill, result }, editExpense) {
         const joined = e.participantIds.includes(m.id);
         if (!joined && !(host && split.remainderVnd)) continue;
         const item = element("div", undefined, "detail");
-        item.append(moneyLine(e.label, e.amountVnd),
+        item.append(moneyLine(e.label, e.amount),
           element("small", "Cùng chia (" + e.participantIds.length + "): " + e.participantIds.map(id => names.get(id)).join(", "), "wrap"),
           moneyLine("Phần tham gia", joined ? split.eachVnd : 0));
         if (host && split.remainderVnd) item.append(moneyLine("Phần lẻ người tạo nhóm chịu", split.remainderVnd));

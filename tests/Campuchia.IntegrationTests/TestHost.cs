@@ -1,0 +1,141 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Google.Apis.Auth;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Campuchia.IntegrationTests;
+
+public sealed class TestHost : IAsyncLifetime
+{
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("CampuchiaTests-");
+    private readonly X509Certificate2 certificate = CreateCertificate();
+    private WebApplication app = null!;
+
+    public string? AllowedEmail
+    {
+        get => app.Configuration["Google:AllowedEmail"];
+        set => app.Configuration["Google:AllowedEmail"] = value;
+    }
+
+
+    public static async Task Main(string[] args)
+    {
+        if (args is not ["--serve-drafts"])
+            throw new ArgumentException("Use dotnet test or pass --serve-drafts for Playwright.");
+
+        var host = new TestHost();
+
+        try
+        {
+            await host.Start(50679);
+
+            await host.app.WaitForShutdownAsync();
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    public Task InitializeAsync() => Start(0);
+
+    public HttpClient CreateClient()
+    {
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = (_, presented, _, _) => certificate.Equals(presented)
+        };
+
+        return new HttpClient(handler) { BaseAddress = new Uri(app.Urls.Single()) };
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (app is not null)
+        {
+            await app.StopAsync();
+
+            using var connection = app.Services.GetRequiredService<Database>().Open();
+
+            SqliteConnection.ClearPool(connection);
+
+            await app.DisposeAsync();
+        }
+
+        certificate.Dispose();
+
+        directory.Delete(recursive: true);
+    }
+
+    internal SqliteConnection OpenDatabase() => app.Services.GetRequiredService<Database>().Open();
+
+
+    private async Task Start(int port)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory
+        });
+
+        builder.Configuration["Google:ClientId"] = "fixture";
+
+        builder.Configuration["Google:AllowedEmail"] = "Fixture-A@gmail.com";
+
+        builder.Configuration["DataDirectory"] = directory.FullName;
+
+        builder.WebHost.ConfigureKestrel(server =>
+            server.Listen(IPAddress.Loopback, port, endpoint => endpoint.UseHttps(certificate)));
+
+        builder.Services.AddSingleton<GoogleLogin, TestLogin>();
+
+        app = CampuchiaApp.Build(builder);
+
+        await app.StartAsync();
+    }
+
+    private static X509Certificate2 CreateCertificate()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
+
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+
+        // Import the test key through the platform provider so Windows SChannel can use it.
+        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
+    }
+
+
+    private sealed class TestLogin(IConfiguration configuration) : GoogleLogin(configuration)
+    {
+        public override Task<GoogleJsonWebSignature.Payload> Verify(string credential) =>
+            Task.FromResult(new GoogleJsonWebSignature.Payload
+            {
+                Subject = credential == "renamed" ? "fixture-a" : credential,
+                Email = credential switch
+                {
+                    "missing" => null,
+                    "unverified" => "fixture-a@gmail.com",
+                    "external" => "external@example.org",
+                    _ => credential + "@gmail.com"
+                },
+                EmailVerified = credential != "unverified",
+                Name = credential switch
+                {
+                    "renamed" => "Hùng Nguyễn",
+                    "nameless" => null,
+                    _ => "Hùng"
+                }
+            });
+
+        // A second admitted identity exercises isolation between different event owners.
+        public override bool Allows(string email) => base.Allows(email) || email == "fixture-b@gmail.com";
+    }
+}

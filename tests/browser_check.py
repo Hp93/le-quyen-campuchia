@@ -1,25 +1,82 @@
-"""Run the E01 cases with Playwright. Optional --restart exercises the named test container."""
+"""Run against the isolated HTTPS fixture started by Campuchia.IntegrationTests --serve-drafts."""
 import argparse
-import subprocess
-import time
 import unicodedata
-from urllib.request import urlopen
-from urllib.error import URLError
+import uuid
 
 from playwright.sync_api import expect, sync_playwright
 
-
 parser = argparse.ArgumentParser()
-parser.add_argument("url")
 parser.add_argument("--channel", default="msedge")
-parser.add_argument("--restart", metavar="CONTAINER")
-parser.add_argument("--idle", action="store_true")
 args = parser.parse_args()
-base = args.url.rstrip("/")
+base = "https://127.0.0.1:50679"
+events = base + "/api/host/events"
+
+
+def login(context, subject):
+    context.add_cookies([{"url": base, "name": "g_csrf_token", "value": "paired"}])
+    response = context.request.post(base + "/auth/google",
+                                    form={"credential": subject, "g_csrf_token": "paired"},
+                                    max_redirects=0)
+    assert response.status == 302, (response.status, response.text())
+    return {"X-CSRF-TOKEN": context.request.get(base + "/api/host/session").json()["token"]}
+
+
+def check_access(browser):
+    first = browser.new_context(ignore_https_errors=True)
+    second = browser.new_context(ignore_https_errors=True)
+    api = first.request
+    assert api.get(events).status == 401
+    assert api.post(events, data={}).status == 401
+    assert api.get(base + "/index.html").url.endswith("/sign-in")
+    assert api.post(base + "/auth/google", form={"credential": "fixture-a"}).status == 400
+    first.add_cookies([{"url": base, "name": "g_csrf_token", "value": "paired"}])
+    assert api.post(base + "/auth/google", form={"credential": "denied", "g_csrf_token": "paired"}).status == 403
+    a = login(first, "fixture-a")
+    b = login(second, "fixture-b")
+    payload = {"createKey": str(uuid.uuid4()), "code": "ABC1",
+               "title": "Private", "date": "2026-12-24"}
+    assert api.post(events, data=payload).status == 403
+    assert api.post(events, headers=a, data={**payload, "accountId": 2}).status == 400
+    assert api.post(events, headers=a, data={**payload, "name": "Other"}).status == 400
+    draft = api.post(events, headers=a, data=payload).json()
+    url = events + "/" + str(draft["id"])
+    assert api.post(events, headers=a, data=payload).json()["id"] == draft["id"]
+    assert second.request.get(url).status == 404
+    assert second.request.get(base + "/events/" + str(draft["id"])).status == 404
+    assert second.request.post(url + "/changes", headers=b, data={"kind": "addMember", "revision": 1, "name": "X"}).status == 404
+    assert second.request.post(events, headers=b, data=payload).status == 400
+    other = second.request.post(events, headers=b, data={**payload, "code": "ABC2"}).json()
+    assert other["id"] != draft["id"]
+    assert [row["id"] for row in api.get(events).json()] == [draft["id"]]
+    assert [row["id"] for row in second.request.get(events).json()] == [other["id"]]
+    change = {"revision": 1, "kind": "addExpense", "label": "Max",
+              "amount": 999999999999, "participantIds": [draft["bill"]["hostId"]]}
+    for invalid in ({"participantIds": [other["bill"]["hostId"]]}, {"participantIds": []},
+                    {"amount": 1.5}, {"amount": 0}, {"amount": 1000000000000}):
+        assert api.post(url + "/changes", headers=a, data={**change, **invalid}).status == 400
+    assert api.post(url + "/changes", headers=a, data=change).status == 200
+    assert api.post(url + "/changes", headers=a, data=change).status == 409
+    assert api.get(url).json()["bill"]["expenses"][0]["amount"] == 999999999999
+    edited = api.post(url + "/changes", headers=a, data={
+        "kind": "details", "revision": 2, "code": "abc3", "title": "New", "date": "2026-12-25"
+    }).json()
+    assert edited["code"] == "ABC3"
+    assert api.post(events, headers=a, data=payload).json() == edited
+    assert api.post(url + "/changes", headers=a, data={
+        "revision": 3, "kind": "removeMember", "id": draft["bill"]["hostId"]
+    }).status == 400
+    state = first.storage_state()
+    assert api.post(base + "/api/host/sign-out", headers=a, data={}).status == 204
+    replay = browser.new_context(ignore_https_errors=True, storage_state=state)
+    assert replay.request.get(url).status == 401
+    replay.close()
+    first.close()
+    second.close()
 
 
 def run(page):
     page.set_default_timeout(5000)
+    login(page.context, "fixture-a")
     page.goto(base)
     errors = []
     posts = []
@@ -27,14 +84,24 @@ def run(page):
     page.on("request", lambda req: posts.append(req.post_data_json) if req.method == "POST" else None)
     loc = page.locator
     dialog = loc("#editor")
-    expect(page.get_by_text("Dữ liệu sẽ mất khi bạn tải lại hoặc đóng trang.")).to_be_visible()
+    expect(loc("#create")).to_be_visible()
+    loc("#create").click()
+    loc("#title").fill("Đi chơi")
+    loc("#code").fill("tap1")
+    expect(loc("#example")).to_contain_text("CPCTAP100101")
+    expect(loc("#name")).not_to_be_visible()
+    expect(loc("#host-note")).to_contain_text("Hùng là người tạo nhóm")
+    loc("#submit").click()
+    expect(loc("#event-title")).to_have_text("Đi chơi")
+    expect(loc("#roster .host-tag")).to_have_text("Hùng (Bạn) · 000")
+    event_url = page.url
 
     def submit():
-        with page.expect_response(lambda r: r.url.endswith("/api/bills/calculate")) as sent:
+        with page.expect_response(lambda r: r.url.endswith("/changes")) as sent:
             loc("#submit").click()
         assert sent.value.status == 200
         expect(dialog).not_to_be_visible()
-        return sent.value.json()
+        return sent.value.json()["result"]
 
     def add_person(name):
         loc("#add-member").click()
@@ -71,17 +138,6 @@ def run(page):
         split = submit()["splits"][index]
         assert preview == [split["eachVnd"], split["remainderVnd"]]
 
-    # Create the host using the keyboard alone.
-    page.keyboard.press("Tab")
-    expect(loc("#add-member")).to_be_focused()
-    assert loc("#add-member").evaluate("e => getComputedStyle(e).outlineStyle") != "none"
-    page.keyboard.press("Enter")
-    expect(loc("#name")).to_be_focused()
-    page.keyboard.press("Enter")
-    expect(loc("#name-error")).to_have_text("Nhập tên thành viên.")
-    page.keyboard.insert_text("Hùng")
-    page.keyboard.press("Enter")
-    expect(dialog).not_to_be_visible()
     for n in ["Lan", "Minh", "An"]:
         add_person(n)
     loc("#add-member").click()
@@ -101,6 +157,21 @@ def run(page):
     compare_preview()
     check_totals("1.040.000", "770.000")
     expect(loc("summary b")).to_have_text(["270.000 ₫", "310.000 ₫", "310.000 ₫", "150.000 ₫"])
+    page.reload()
+    check_totals("1.040.000", "770.000")
+    loc("#events-link").click()
+    row = loc("tr").filter(has_text="Đi chơi")
+    expect(row).to_contain_text("0/3")
+    expect(row).to_contain_text("770.000 ₫")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    row.locator("a").press("Enter")
+    check_totals("1.040.000", "770.000")
+    desktop = page.context.new_page()
+    desktop.set_viewport_size({"width": 1280, "height": 800})
+    desktop.goto(base)
+    desktop.locator("tr").filter(has_text="Đi chơi").click()
+    expect(desktop.locator("#total")).to_have_text("1.040.000 ₫")
+    desktop.close()
     for index, count in [(1, 3), (3, 1)]:
         summary = loc("summary").nth(index)
         summary.focus()
@@ -145,7 +216,7 @@ def run(page):
         response = route.fetch(post_data=route.request.post_data + " " * 262144)
         assert response.status == 413
         route.fulfill(response=response)
-    page.route("**/api/bills/calculate", oversized, times=1)
+    page.route("**/changes", oversized, times=1)
     loc("#submit").click()
     expect(loc("#form-error")).to_contain_text("256 KiB")
     expect(loc("#amount")).to_have_value("120.000")
@@ -155,8 +226,9 @@ def run(page):
         delete_first()
     check_totals("0", "0")
     page.reload()
-    for n in ["Hùng", "Lan", "Minh", "An"]:
-        add_person(n)
+    loc(".person").last.click()
+    loc("#delete").click()
+    submit()
 
     friends = ["Lan", "Minh", "An"]
     start_expense("Ăn tối", "100000", friends)
@@ -174,28 +246,18 @@ def run(page):
     loc(".expense").click()
     expect(page.get_by_role("checkbox", name="Hùng")).not_to_be_checked()
     loc("#amount").fill("100001")
-    before_restart = []
     def lose_response(route):
-        before_restart.append(route.fetch().json())
+        assert route.fetch().ok
         route.abort()
-    page.route("**/api/bills/calculate", lose_response, times=1)
+    page.route("**/changes", lose_response, times=1)
     loc("#submit").click()
     expect(loc("#submit")).to_have_text("Thử lại")
     check_totals("100.000", "99.999")
-    if args.restart:
-        subprocess.run(["docker", "restart", args.restart], check=True, capture_output=True)
-        for attempt in range(100):
-            try:
-                with urlopen(base + "/healthz", timeout=1) as health:
-                    if health.status == 200:
-                        break
-            except (URLError, OSError):
-                time.sleep(.1)
-        else:
-            raise AssertionError("Container did not recover")
     check_preview("33.333", "2")
-    assert submit() == before_restart[0]
+    loc("#submit").click()
+    expect(loc("#conflict")).to_be_visible()
     assert posts[-1] == posts[-2]
+    loc("#cancel").click()
     check_totals("100.001", "99.999")
     loc(".expense").click()
     page.get_by_role("checkbox", name="An", exact=True).uncheck()
@@ -241,29 +303,53 @@ def run(page):
         expect(loc("#collect")).to_have_text(collect + " ₫")
         for _ in range(repeat):
             delete_first()
-    add_person("Minh P.")
+    loc(".person").nth(2).click()
+    loc("#name").fill("Minh P.")
+    submit()
+    expect(loc(".person").nth(2)).to_contain_text("002")
+    loc(".person").nth(3).click()
+    loc("#delete").click()
+    submit()
     add_person("Minh T.")
+    expect(loc(".person").last).to_contain_text("005")
+    start_expense("Một người", "30000", ["Minh T."])
+    submit()
+    loc(".person").last.click()
+    loc("#delete").click()
+    expect(loc("#delete-prompt")).to_contain_text("Một người")
+    loc("#submit").click()
+    expect(loc("#form-error")).to_contain_text("Hãy sửa")
+    loc("#cancel").click()
+    delete_first()
+    start_expense("Lunch", "600000", None)
+    page.route("**/changes", lambda route: route.abort(), times=1)
+    loc("#submit").click()
+    expect(loc("#submit")).to_have_text("Thử lại")
+    submit()
     second = page.context.new_page()
-    second.goto(base)
-    expect(second.locator("#member-count")).to_have_text("0")
-    expect(loc("#member-count")).to_have_text("6")
-    assert page.url == base + "/"
-    assert page.evaluate("localStorage.length + sessionStorage.length") == 0
-    assert not page.context.cookies()
+    second.goto(event_url)
+    second.locator(".expense").first.click()
+    second.locator("#amount").fill("620000")
+    loc(".expense").first.click()
+    loc("#amount").fill("640000")
+    submit()
+    second.locator("#submit").click()
+    expect(second.locator("#conflict")).to_contain_text("640.000 ₫")
+    expect(second.locator("#amount")).to_have_value("620000")
+    second.locator("#submit").click()
+    expect(second.locator("#total")).to_have_text("620.000 ₫")
     page.reload()
-    expect(loc("#member-count")).to_have_text("0")
-    check_totals("0", "0")
-    if args.idle:
-        requests = []
-        page.on("request", lambda req: requests.append(req.url))
-        page.wait_for_timeout(60000)
-        assert not requests
+    expect(loc("#total")).to_have_text("620.000 ₫")
+    loc("#logout").click()
+    page.wait_for_url("**/sign-in")
+    assert page.context.request.get(events).status == 401
     assert not errors, errors
 
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel=args.channel)
-    context = browser.new_context(viewport={"width": 360, "height": 740})
+    check_access(browser)
+    context = browser.new_context(viewport={"width": 360, "height": 740}, ignore_https_errors=True)
     run(context.new_page())
     browser.close()
-print("Vietnamese editor cases passed.")
+print("Private events, API isolation, Vietnamese editor and concurrent save cases passed.")

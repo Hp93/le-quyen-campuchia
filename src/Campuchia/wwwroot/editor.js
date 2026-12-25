@@ -1,13 +1,23 @@
-import { byId, element, moneyLine, renderBill } from "./breakdown.js";
+import { byId, element, money, moneyLine, renderBill } from "./breakdown.js";
 
 const dialog = byId("editor");
 const form = dialog.querySelector("form");
 let accepted = null;
 let draft = null;
-let retryBill = null;
+let token;
 let busy = false;
-let nextId = 0;
+const eventsPath = "/api/host/events";
 const messages = {
+  invalid_title: "Nhập tên sự kiện, tối đa 70 ký tự.",
+  invalid_date: "Chọn ngày hợp lệ.",
+  invalid_code: "Dùng 4 chữ cái không dấu hoặc chữ số.",
+  duplicate_code: "Mã sự kiện đã được sử dụng.",
+  codes_exhausted: "Đã hết mã sự kiện.",
+  members_exhausted: "Đã hết mã thành viên cho sự kiện này.",
+  sole_member: "Hãy sửa hoặc xóa khoản chi chỉ có người này trước.",
+  host_required: "Không thể xóa chủ nhóm.",
+  host_name_readonly: "Tên chủ nhóm lấy từ tài khoản đăng nhập.",
+  unknown_expense: "Khoản chi này đã bị xóa.",
   name_required: "Nhập tên thành viên.",
   name_length: "Tên thành viên dài tối đa 48 ký tự.",
   duplicate_name: "Tên này đã có trong nhóm.",
@@ -76,55 +86,204 @@ function showError(field, code) {
   return null;
 }
 
-function openEditor(kind, expense) {
+async function request(path, body) {
+  const response = await fetch(path, body ? {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": token },
+    body: JSON.stringify(body)
+  } : {});
+  if (response.status === 401 || response.status === 403) {
+    location.replace("/sign-in");
+    throw new Error("Vui lòng đăng nhập lại.");
+  }
+  if (response.status === 404) throw new Error("Không tìm thấy sự kiện.");
+  if (response.status >= 500) throw new Error("Không thể kết nối với máy chủ.");
+  if (response.status === 204) return;
+  const data = await response.json();
+  if (response.ok) return data;
+  if (response.status === 409) return { conflict: data };
+  const error = data.errors?.[0];
+  throw Object.assign(new Error(messages[error?.code] || messages.invalid_json), error);
+}
+
+const displayDate = date => date.split("-").reverse().join("/");
+
+function showList(events) {
+  byId("events").hidden = false;
+  byId("empty-list").hidden = !!events.length;
+  document.querySelector("table").hidden = !events.length;
+  const headings = [...document.querySelectorAll("th")].map(th => th.textContent);
+  byId("rows").replaceChildren(...events.map(item => {
+    const row = element("tr");
+    const link = element("a", item.title, "wrap");
+    link.href = "/events/" + item.id;
+    const name = element("td");
+    name.append(link, element("small", "Mã " + item.code));
+    row.append(name);
+    const values = [displayDate(item.date), item.count, item.owing ? "0/" + item.owing : "—",
+      money(item.total), money(item.collect), money(0), "Bản nháp"];
+    values.forEach((value, index) => {
+      const cell = element("td");
+      cell.dataset.label = headings[index + 1];
+      cell.append(element("span", value));
+      row.append(cell);
+    });
+    row.onclick = event => { if (!event.target.closest("a")) link.click(); };
+    return row;
+  }));
+}
+
+function showDraft(saved) {
+  accepted = saved;
+  byId("event").hidden = false;
+  document.title = saved.title + " · Campuchia";
+  byId("event-title").textContent = saved.title;
+  byId("metadata").textContent = displayDate(saved.date) + " · Mã " + saved.code + " · Bản nháp";
+  renderBill(saved, e => openEditor("expense", e), m => openEditor("member", m));
+}
+
+function pageError(error) {
+  byId("page-error").hidden = false;
+  byId("page-error").textContent = error.message + " Vui lòng tải lại trang.";
+}
+
+async function loadPage() {
+  token = (await request("/api/host/session")).token;
+  if (location.pathname === "/") showList(await request(eventsPath));
+  else showDraft(await request("/api/host" + location.pathname));
+}
+
+function example() {
+  const code = byId("code").value;
+  byId("example").textContent = /^[a-zA-Z0-9]{4}$/.test(code)
+    ? "Ví dụ nội dung chuyển khoản · CPC" + code.toUpperCase() + "00101" : messages.invalid_code;
+}
+
+function openEditor(kind, item) {
   if (busy) return;
-  clearErrors();
-  retryBill = null;
   form.reset();
-  draft = { kind, id: expense?.id ?? String(++nextId), existing: Boolean(expense) };
+  clearErrors();
+  const creating = kind === "create";
+  const details = creating || kind === "details";
   const member = kind === "member";
-  const title = member ? (accepted ? "Thêm người" : "Thêm chủ nhóm")
-    : (expense ? "Sửa khoản chi" : "Thêm khoản chi");
+  const expense = kind === "expense";
+  const editing = !!item && !creating;
+  const title = details ? (creating ? "Tạo sự kiện" : "Sửa thông tin sự kiện")
+    : member ? (editing ? "Sửa thành viên" : "Thêm người")
+    : (editing ? "Sửa khoản chi" : "Thêm khoản chi");
+  const submitLabel = creating ? "Tạo bản nháp" : editing ? "Lưu thay đổi" : "Thêm";
+  draft = { kind, id: item?.id, submitLabel, revision: accepted?.revision };
+  if (creating) draft.createKey = crypto.randomUUID();
   byId("dialog-title").textContent = title;
+  byId("event-fields").hidden = !details;
   byId("member-fields").hidden = !member;
-  byId("expense-fields").hidden = member;
-  byId("delete-prompt").hidden = true;
-  byId("delete").hidden = !expense;
-  draft.submitLabel = expense ? "Lưu thay đổi" : "Thêm";
-  byId("submit").textContent = draft.submitLabel;
-  if (!member) {
-    byId("label").value = expense?.label ?? "";
-    byId("amount").value = expense?.amountVnd ?? "";
-    participantInputs(expense?.participantIds ?? accepted.bill.members.map(m => m.id));
+  byId("host-note").hidden = !creating;
+  if (creating) byId("host-note").textContent = item.hostName + " là người tạo nhóm và trả tất cả các khoản chi.";
+  byId("expense-fields").hidden = !expense;
+  for (const id of ["delete-prompt", "conflict", "suggest"]) byId(id).hidden = true;
+  byId("delete").hidden = !editing || details;
+  byId("delete").textContent = member ? "Xóa thành viên" : "Xóa khoản chi";
+  byId("submit").textContent = submitLabel;
+  byId("cancel").textContent = "Hủy";
+  if (details) {
+    byId("title").value = item.title ?? "";
+    byId("date").value = item.date;
+    byId("code").value = item.code;
+    example();
+  }
+  if (member) byId("name").value = item?.name ?? "";
+  if (expense) {
+    byId("label").value = item?.label ?? "";
+    byId("amount").value = item?.amount ?? "";
+    participantInputs(item?.participantIds ?? accepted.bill.members.map(m => m.id));
   }
   dialog.showModal();
-  byId(member ? "name" : "label").focus();
+  byId(details ? "title" : member ? "name" : "label").focus();
 }
 
 function candidate() {
-  const bill = accepted?.bill ?? { hostId: draft.id, members: [], expenses: [] };
-  if (draft.kind === "member") {
+  const { kind, id, revision } = draft;
+  const change = { revision, id };
+  if (kind === "create" || kind === "details") {
+    const title = byId("title").value.trim();
+    const date = byId("date").value;
+    const code = byId("code").value;
+    if (!title) return showError("title", "invalid_title");
+    if (!date) return showError("date", "invalid_date");
+    if (!/^[a-zA-Z0-9]{4}$/.test(code)) return showError("code", "invalid_code");
+    if (kind === "details") return { kind, revision, title, date, code };
+    return { title, date, code, createKey: draft.createKey };
+  }
+  if (kind === "member") {
     const name = byId("name").value.trim().normalize("NFC");
     if (!name) return showError("name", "name_required");
-    if (name.length > 48) return showError("name", "name_length");
-    // Catch common duplicates immediately. The API checks all Unicode case pairs.
-    const foldAscii = text => text.replace(/[a-z]/g, c => c.toUpperCase());
-    const folded = foldAscii(name);
-    if (bill.members.some(m => foldAscii(m.name) === folded))
-      return showError("name", "duplicate_name");
-    return { ...bill, members: [...bill.members, { id: draft.id, name }] };
+    return { ...change, kind: id ? "renameMember" : "addMember", name };
   }
-  if (draft.kind === "delete") return { ...bill, expenses: bill.expenses.filter(e => e.id !== draft.id) };
+  if (kind !== "expense") return { ...change, kind };
   const label = byId("label").value.trim();
   if (!label) return showError("label", "label_required");
   if (label.length > 60) return showError("label", "label_length");
-  const amountVnd = amountValue();
-  if (!amountVnd) return showError("amount", "invalid_amount");
+  const amount = amountValue();
+  if (!amount) return showError("amount", "invalid_amount");
   const participantIds = selectedIds();
   if (!participantIds.length) return showError("participants", "selection_required");
-  const expense = { id: draft.id, label, amountVnd, participantIds };
-  return { ...bill, expenses: draft.existing
-    ? bill.expenses.map(e => e.id === draft.id ? expense : e) : [...bill.expenses, expense] };
+  return { ...change, kind: id ? "editExpense" : "addExpense", label, amount, participantIds };
+}
+
+function confirmRemoval() {
+  const removingMember = draft.kind === "member" || draft.kind === "removeMember";
+  draft.kind = removingMember ? "removeMember" : "deleteExpense";
+  draft.submitLabel = byId("delete").textContent;
+  clearErrors();
+  for (const id of ["expense-fields", "member-fields", "delete"]) byId(id).hidden = true;
+  byId("dialog-title").textContent = draft.submitLabel + "?";
+  const prompt = byId("delete-prompt");
+  prompt.hidden = false;
+  const { members, expenses } = accepted.bill;
+  if (removingMember) {
+    const member = members.find(m => m.id === draft.id);
+    const affected = expenses.filter(e => e.participantIds.includes(member.id));
+    const sole = affected.filter(e => e.participantIds.length === 1);
+    prompt.textContent = "Xóa " + member.name + " khỏi nhóm?";
+    if (affected.length) prompt.textContent += " Khoản chi liên quan: " + affected.map(e => e.label).join(", ") + ".";
+    if (sole.length) prompt.textContent += " Hãy sửa hoặc xóa trước: " + sole.map(e => e.label).join(", ") + ".";
+  } else {
+    const expense = expenses.find(e => e.id === draft.id);
+    prompt.textContent = "Xóa “" + expense.label + "” và tính lại phần chia của các thành viên?";
+  }
+  byId("submit").textContent = draft.submitLabel;
+  byId("cancel").focus();
+}
+
+function review(current, pending) {
+  showDraft(current);
+  const { members, expenses } = current.bill;
+  const target = pending.kind.endsWith("Member") ? members : expenses;
+  if (pending.id && !target.some(item => item.id === pending.id)) {
+    dialog.close();
+    byId("save-status").textContent = "Mục này đã bị xóa. Đã tải lại sự kiện.";
+    return;
+  }
+  draft.revision = current.revision;
+  if (draft.kind === "expense") participantInputs(pending.participantIds);
+  if (draft.kind === "removeMember" || draft.kind === "deleteExpense") confirmRemoval();
+  const box = byId("conflict");
+  box.hidden = false;
+  box.replaceChildren(element("strong", "Sự kiện đã thay đổi. Kiểm tra trước khi lưu lại."),
+    element("p", current.title + " · " + current.code + " · " + displayDate(current.date)),
+    element("p", members.map(m => m.name).join(", ")));
+  const names = new Map(members.map(member => [member.id, member.name]));
+  for (const expense of expenses) {
+    box.append(moneyLine(expense.label, expense.amount),
+      element("small", expense.participantIds.map(id => names.get(id)).join(", ")));
+  }
+  for (const member of current.result.members) box.append(moneyLine(names.get(member.id), member.costVnd));
+  box.append(moneyLine("Tổng chi", current.result.totalVnd), moneyLine("Còn phải thu", current.result.collectVnd));
+  byId("cancel").textContent = "Bỏ thay đổi";
+  draft.submitLabel = draft.kind === "removeMember" || draft.kind === "deleteExpense"
+    ? byId("delete").textContent : "Lưu thay đổi";
+  byId("submit").textContent = draft.submitLabel;
+  byId("cancel").focus();
 }
 
 function setBusy(value) {
@@ -136,53 +295,85 @@ form.onsubmit = async event => {
   event.preventDefault();
   if (busy) return;
   clearErrors();
-  const bill = retryBill || candidate();
-  if (!bill) return;
+  const pending = candidate();
+  if (!pending) return;
+  const creating = draft.kind === "create";
   setBusy(true);
-  let response, result;
+  byId("submit").textContent = "Đang lưu…";
+  byId("save-status").textContent = "";
+  let result;
   try {
-    response = await fetch("/api/bills/calculate", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bill)
-    });
-    if (response.status >= 500) throw new Error("unavailable");
-    result = await response.json();
-  } catch {
+    result = await request(creating ? eventsPath : eventsPath + "/" + accepted.id + "/changes", pending);
+  } catch (error) {
     setBusy(false);
-    retryBill = bill;
-    byId("form-error").textContent = "Không thể kết nối để tính hóa đơn. Vui lòng thử lại.";
-    byId("submit").textContent = "Thử lại";
-    byId("submit").focus();
+    if (!error.code) {
+      byId("form-error").textContent = "Chưa xác nhận đã lưu. Vui lòng thử lại.";
+      byId("submit").textContent = "Thử lại";
+      byId("submit").focus();
+      return;
+    }
+    byId("submit").textContent = draft.submitLabel;
+    const field = error.path?.split(".").pop();
+    showError(field === "participantIds" ? "participants" : field, error.code);
+    if (error.code === "duplicate_code") suggestCode();
+    return;
+  }
+  if (creating) {
+    location.assign("/events/" + result.id);
     return;
   }
   setBusy(false);
-  retryBill = null;
-  if (!response.ok) {
-    byId("submit").textContent = draft.submitLabel;
-    const error = result.errors?.[0] ?? {};
-    const fields = { name: "name", label: "label", amountVnd: "amount", participantIds: "participants" };
-    showError(fields[error.path?.split(".").pop()], error.code);
-    return;
-  }
-  accepted = { bill, result };
+  if (result.conflict) return review(result.conflict, pending);
   dialog.close();
-  renderBill(accepted, expense => openEditor("expense", expense));
-  const edited = Array.from(byId("expenses").children).find(row => row.dataset.id === draft.id);
-  (edited || byId(draft.kind === "member" ? "add-member" : "add-expense")).focus();
+  showDraft(result);
+  byId("save-status").textContent = "Đã lưu";
+  const edited = [...byId("expenses").children].find(row => row.dataset.id === draft.id);
+  const focus = draft.kind === "member" || draft.kind === "removeMember" ? "add-member"
+    : draft.kind === "details" ? "edit-details" : "add-expense";
+  (draft.kind === "expense" && edited ? edited : byId(focus)).focus();
 };
 
+async function suggestCode() {
+  const original = draft;
+  try {
+    const { code } = await request(eventsPath + "/new-defaults");
+    if (original !== draft) return;
+    const button = byId("suggest");
+    button.hidden = false;
+    button.textContent = "Dùng mã " + code;
+    button.onclick = () => {
+      byId("code").value = code;
+      changed();
+    };
+  } catch { /* The code can also be entered manually. */ }
+}
+
 function changed() {
-  retryBill = null;
   byId("submit").textContent = draft.submitLabel;
   clearErrors();
+  if (draft.kind === "create" || draft.kind === "details") {
+    byId("suggest").hidden = true;
+    example();
+  }
   if (draft.kind === "expense") {
     preview();
     if (byId("amount").value && !amountValue()) byId("amount-error").textContent = messages.invalid_amount;
   }
 }
+
 form.oninput = changed;
+byId("create").onclick = async () => {
+  byId("create").disabled = true;
+  try {
+    openEditor("create", await request(eventsPath + "/new-defaults"));
+  } catch (error) { pageError(error); }
+  finally { byId("create").disabled = false; }
+};
+byId("edit-details").onclick = () => openEditor("details", accepted);
 byId("add-member").onclick = () => openEditor("member");
 byId("add-expense").onclick = () => openEditor("expense");
 byId("cancel").onclick = () => dialog.close();
+byId("delete").onclick = confirmRemoval;
 dialog.oncancel = event => { if (busy) event.preventDefault(); };
 for (const id of ["all", "none"]) {
   byId(id).onclick = () => {
@@ -190,17 +381,11 @@ for (const id of ["all", "none"]) {
     changed();
   };
 }
-byId("delete").onclick = () => {
-  draft.kind = "delete";
-  draft.submitLabel = "Xóa khoản chi";
-  retryBill = null;
-  clearErrors();
-  byId("expense-fields").hidden = true;
-  byId("delete").hidden = true;
-  byId("dialog-title").textContent = "Xóa khoản chi?";
-  byId("delete-prompt").hidden = false;
-  const expense = accepted.bill.expenses.find(e => e.id === draft.id);
-  byId("delete-prompt").textContent = "Xóa “" + expense.label + "” và tính lại phần chia của các thành viên?";
-  byId("submit").textContent = draft.submitLabel;
-  byId("cancel").focus();
+byId("logout").onclick = async () => {
+  try {
+    await request("/api/host/sign-out", {});
+    location.replace("/sign-in");
+  } catch (error) { pageError(error); }
 };
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+loadPage().catch(pageError);
