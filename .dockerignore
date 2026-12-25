@@ -3,6 +3,8 @@
 !src/Campuchia/
 !src/Campuchia/*.cs
 !src/Campuchia/*.csproj
+!src/Campuchia/Schema.sql
+!src/Campuchia/appsettings.json
 !src/Campuchia/wwwroot/
 !src/Campuchia/wwwroot/**
 **/bin/

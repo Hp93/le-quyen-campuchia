@@ -1,48 +1,171 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Campuchia;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
-const int bodyLimit = 256 * 1024;
-var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = bodyLimit);
-builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-var app = builder.Build();
-var json = new JsonSerializerOptions
-{
-    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    AllowDuplicateProperties = false
-};
+var app = CampuchiaApp.Build(WebApplication.CreateBuilder(args));
 
-app.UseDefaultFiles();
-app.UseStaticFiles();
-app.MapGet("/healthz", () => Results.Ok());
-app.MapPost("/api/bills/calculate", async (HttpContext context) =>
-{
-    context.Response.Headers.CacheControl = "no-store";
-    var request = context.Request;
-    if (request.ContentLength > bodyLimit) return Error("$", "body_limit", 413);
-    if (!request.HasJsonContentType()) return Error("$", "invalid_content_type", 415);
-    try
-    {
-        var bill = await JsonSerializer.DeserializeAsync<Bill>(request.Body, json, context.RequestAborted);
-        return bill is null ? Error("$", "required") : Results.Ok(Calculator.Calculate(bill));
-    }
-    catch (BillError e)
-    {
-        return Error(e.Path, e.Code);
-    }
-    catch (JsonException e)
-    {
-        var path = e.Path?.StartsWith("$.") == true ? e.Path[2..] : e.Path ?? "$";
-        return Error(path, path.EndsWith(".amountVnd", StringComparison.Ordinal) ? "invalid_amount" : "invalid_json");
-    }
-    catch (BadHttpRequestException e) when (e.StatusCode == 413)
-    {
-        return Error("$", "body_limit", 413);
-    }
-});
 app.Run();
 
-static IResult Error(string path, string code, int status = 400) =>
-    Results.Json(new { errors = new[] { new { path, code } } }, statusCode: status);
+
+public static class CampuchiaApp
+{
+    private const int BodyLimit = 256 * 1024;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false
+    };
+
+
+    public static WebApplication Build(WebApplicationBuilder builder)
+    {
+        builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = BodyLimit);
+
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+
+        builder.Services.AddSingleton(new Database(builder.Configuration["DataDirectory"]
+            ?? Path.Combine(builder.Environment.ContentRootPath, "App_Data")));
+
+        builder.Services.TryAddSingleton<GoogleLogin>();
+
+        builder.Services.AddSingleton<HostAccess>();
+
+        builder.Services.AddSingleton<Events>();
+
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(HostAccess.Configure);
+
+        builder.Services.AddAuthorization();
+
+        builder.Services.AddAntiforgery(options =>
+        {
+            options.HeaderName = "X-CSRF-TOKEN";
+
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        });
+
+        var app = builder.Build();
+
+        app.Use(HandleRequest);
+
+        app.UseAuthentication();
+
+        app.UseAuthorization();
+
+        app.MapGet("/healthz", () => Results.Ok());
+
+        app.MapGet("/sign-in", (HostAccess access) => access.LoginPage());
+
+        app.MapPost("/auth/google", (HttpContext context, HostAccess access) => access.SignIn(context));
+
+        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js" })
+            app.MapGet("/" + asset, () => Results.File(Path.Combine(app.Environment.WebRootPath, asset),
+                asset.EndsWith(".css") ? "text/css" : "text/javascript"));
+
+        var host = app.MapGroup("").RequireAuthorization();
+
+        host.AddEndpointFilter(async (invocation, next) =>
+        {
+            var context = invocation.HttpContext;
+
+            if (HttpMethods.IsPost(context.Request.Method))
+                await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context);
+
+            return await next(invocation);
+        });
+
+        var shell = Path.Combine(app.Environment.WebRootPath, "index.html");
+
+        host.MapGet("/", () => Results.File(shell, "text/html"));
+
+        host.MapGet("/index.html", () => Results.Redirect("/"));
+
+        host.MapGet("/events/{id:long}", (long id, HttpContext context, Events events) =>
+            events.Get(HostAccess.Account(context), id) is null ? Results.NotFound() : Results.File(shell, "text/html"));
+
+        host.MapGet("/api/host/session", (HttpContext context, IAntiforgery csrf) =>
+            new { token = csrf.GetAndStoreTokens(context).RequestToken });
+
+        host.MapPost("/api/host/sign-out", (HttpContext context, HostAccess access) => access.SignOut(context));
+
+        var events = host.MapGroup("/api/host/events");
+
+        events.MapGet("/", (HttpContext context, Events store) => store.List(HostAccess.Account(context)));
+
+        events.MapGet("/new-defaults", (HttpContext context, Events store) => store.Defaults(HostAccess.Account(context)));
+
+        events.MapGet("/{id:long}", (long id, HttpContext context, Events store) =>
+            store.Get(HostAccess.Account(context), id) is Draft draft ? Results.Ok(draft) : Results.NotFound());
+
+        events.MapPost("/", async (HttpContext context, Events store) =>
+            store.Create(HostAccess.Account(context), await Body<CreateDraft>(context)));
+
+        events.MapPost("/{id:long}/changes", async (long id, HttpContext context, Events store) =>
+            store.Change(HostAccess.Account(context), id, await Body<DraftChange>(context)));
+
+        // The original pure calculation API accepts only the caller's input and cannot access drafts.
+        app.MapPost("/api/bills/calculate", async (HttpRequest request) =>
+            Calculator.Calculate(await Body<Bill>(request.HttpContext)));
+
+        return app;
+    }
+
+
+    private static async Task<T> Body<T>(HttpContext context) where T : class
+    {
+        if (context.Request.ContentLength > BodyLimit)
+            throw new BadHttpRequestException("body_limit", 413);
+
+        if (!context.Request.HasJsonContentType())
+            throw new BadHttpRequestException("invalid_content_type", 415);
+
+        return await JsonSerializer.DeserializeAsync<T>(context.Request.Body, Json, context.RequestAborted)
+            ?? throw new BillError("$", "required");
+    }
+
+    private static async Task HandleRequest(HttpContext context, RequestDelegate next)
+    {
+        context.Response.Headers.CacheControl = "no-cache, no-store";
+
+        context.Response.Headers.Pragma = "no-cache";
+
+        try
+        {
+            await next(context);
+        }
+        catch (BillError error)
+        {
+            var path = context.Request.Path.StartsWithSegments("/api/host") && error.Code == "invalid_amount"
+                ? "amount" : error.Path;
+
+            await Error(context, path, error.Code);
+        }
+        catch (JsonException error)
+        {
+            var path = error.Path?.StartsWith("$.") == true ? error.Path[2..] : error.Path ?? "$";
+
+            await Error(context, path, path.EndsWith("amountVnd") || path == "amount" ? "invalid_amount" : "invalid_json");
+        }
+        catch (BadHttpRequestException error)
+        {
+            await Error(context, "$", error.StatusCode == 413 ? "body_limit" : "invalid_content_type", error.StatusCode);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            await Error(context, "$", "invalid_csrf", 403);
+        }
+        catch (SqliteException)
+        {
+            await Error(context, "$", "unavailable", 503);
+        }
+    }
+
+    private static Task Error(HttpContext context, string path, string code, int status = 400) =>
+        Results.Json(new { errors = new[] { new { path, code } } }, statusCode: status).ExecuteAsync(context);
+}

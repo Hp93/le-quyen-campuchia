@@ -68,7 +68,7 @@ The first example creates a **new debt after a completed payment**. For a reques
 
 ### Build the event
 
-1. Enter the title and date. Pre-fill **Mã sự kiện** and preview an example transfer description using the proposed format in section 6. Allow the host to change the ID until publication. Default to today's date in Vietnam. Add the host once and enter friends by display name, with Vietnamese characters supported. Assign a permanent short member ID on addition and show it next to the name in the editor. Require distinct labels within this event, such as “Minh P.” and “Minh T.”
+1. Enter the title and date. Pre-fill **Mã sự kiện** and preview an example transfer description using the proposed format in section 6. Allow the host to change the ID until publication. Default to today's date in Vietnam. Add the host automatically using their Google account name. Enter friends by name, with Vietnamese characters supported. Assign a permanent short member ID on addition and show it next to the name in the editor. Require distinct labels within this event, such as “Minh P.” and “Minh T.”
 2. For each expense, enter a short description and the final amount actually charged. The host is always the payer. Select the people who shared it. Start with everyone selected and allow the host to deselect themselves.
 3. Show **Chọn tất cả**, **Bỏ chọn tất cả**, an individual checkbox for each person, the selected count and a preview of their shares. Show any remainder on a separate line, **Phần lẻ người tạo nhóm chịu**. Allow one selected person. A new person does not automatically join earlier expenses.
 4. Reject blank labels, nonpositive or fractional VND amounts, empty selections and people outside this event. Prevent double submission. Save drafts on the server and show save failures.
@@ -225,7 +225,7 @@ Returning an uncredited transfer never reduces net repayments. A refund after a 
 
 ## 7. Access and records
 
-**Host sign-in.** Configure the owner's Google account identifier privately before enabling host access. Verify the Google ID token on the server using Google's library and check its audience, issuer and expiry. Match the verified account identifier (`sub`) to the configured owner before creating a host session. Deny other accounts and deny access if the owner is unconfigured. The first person to sign in cannot claim ownership. Check the host session for every management action. Use secure session cookies, sign-out and CSRF protection.
+**Host sign-in.** Configure the owner's Google email address privately before enabling host access. Verify the Google ID token on the server using Google's library and check its audience, issuer and expiry. Match the verified Google-hosted email address to the configured owner before creating a host session. Use Google's stable account identifier (`sub`) to associate the account with its events. Deny other accounts and deny access if the owner is unconfigured. The first person to sign in cannot claim ownership. Check the host session for every management action. Use secure session cookies, sign-out and CSRF protection.
 
 **Shared link.** Use an unguessable revocable token. Permit read-only access to the published event, the complete shared breakdown and current QR instructions for any payable friend in that event. Reject cross-event access and every unauthorized write. Disable indexing and shared caching. Redact URLs, bank details and messages from application logs. Revocation blocks future page and QR access, including bookmarked payment URLs. It cannot erase downloaded images.
 

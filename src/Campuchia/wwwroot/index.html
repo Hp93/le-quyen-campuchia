@@ -4,19 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8fc">
-  <title>Chia hóa đơn · Campuchia</title>
+  <title>Sự kiện · Campuchia</title>
   <link rel="stylesheet" href="/editor.css">
   <script type="module" src="/editor.js"></script>
 </head>
 <body>
-  <header><div class="brand"><span aria-hidden="true" class="brand-mark">÷</span> Campuchia</div></header>
-  <main>
-    <h1>Chia hóa đơn</h1>
-    <p class="warning">Dữ liệu sẽ mất khi bạn tải lại hoặc đóng trang.</p>
+  <header><nav>
+    <a class="brand" href="/"><span aria-hidden="true" class="brand-mark">÷</span>Campuchia</a>
+    <a href="/" id="events-link">Sự kiện</a>
+    <button id="logout">Đăng xuất</button>
+  </nav></header>
+  <p id="page-error" role="alert" hidden class="warning"></p>
+  <main id="events" hidden>
+    <div class="heading"><h1>Sự kiện</h1><button class="primary" id="create">Tạo sự kiện</button></div>
+    <div class="panel ledger">
+      <p id="empty-list" hidden>Bạn chưa có sự kiện nào.</p>
+      <table aria-label="Danh sách sự kiện">
+        <thead><tr>
+          <th>Tên sự kiện</th><th>Ngày</th><th>Thành viên</th><th>Đã trả</th>
+          <th>Tổng chi</th><th>Còn phải thu</th><th>Cần hoàn lại</th><th>Trạng thái</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+  <main id="event" hidden>
+    <div class="editbar">
+      <a href="/">← Sự kiện</a>
+      <p id="save-status" role="status"></p>
+    </div>
     <section class="panel">
+      <div class="heading event-heading">
+        <div class="wrap"><h1 id="event-title"></h1><p id="metadata"></p></div>
+        <button id="edit-details">Sửa thông tin</button>
+      </div>
       <div class="heading"><h2>Thành viên <span class="count" id="member-count">0</span></h2>
-        <button type="button" id="add-member">Thêm chủ nhóm</button></div>
-      <div id="roster"><p class="empty">Thêm chủ nhóm để bắt đầu chia tiền.</p></div>
+        <button type="button" id="add-member">Thêm người</button></div>
+      <div id="roster"></div>
     </section>
     <section class="panel">
       <div class="heading"><h2>Khoản chi <span class="count" id="expense-count">0</span></h2>
@@ -33,9 +57,24 @@
   <dialog id="editor" aria-labelledby="dialog-title">
     <form novalidate>
       <h2 id="dialog-title"></h2>
+      <div id="conflict" class="warning wrap" role="alert" hidden></div>
       <fieldset id="fields">
+        <div id="event-fields">
+          <label for="title">Tên sự kiện</label>
+          <input id="title" maxlength="70" placeholder="Ví dụ, Cà phê cuối tuần" aria-describedby="title-error">
+          <p id="title-error" class="error"></p>
+          <label for="date">Ngày</label>
+          <input id="date" type="date" aria-describedby="date-error">
+          <p id="date-error" class="error"></p>
+          <label for="code">Mã sự kiện</label>
+          <input id="code" maxlength="4" autocomplete="off" aria-describedby="code-error example">
+          <p id="code-error" class="error"></p>
+          <button id="suggest" type="button" hidden></button>
+          <p id="example" class="hint"></p>
+          <p id="host-note" class="preview wrap" hidden></p>
+        </div>
         <div id="member-fields">
-          <label for="name">Tên hiển thị</label>
+          <label for="name">Tên thành viên</label>
           <input id="name" autocomplete="off" aria-describedby="name-error">
           <p id="name-error" class="error"></p>
         </div>

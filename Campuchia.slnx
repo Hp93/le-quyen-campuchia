@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Campuchia/Campuchia.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Campuchia.UnitTests/Campuchia.UnitTests.csproj" />
+    <Project Path="tests/Campuchia.IntegrationTests/Campuchia.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

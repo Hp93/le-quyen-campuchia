@@ -22,7 +22,9 @@ Each trial sampled Docker stats for 60 seconds at idle, then sent 100 sequential
 
 Use **0.25 CPU and 64 MiB** for this local workload, the smallest tested configuration. It had about 42 MiB above the observed active peak, completed the browser and restart checks, and recorded zero memory-limit or OOM events. All three containers had zero automatic restarts. Logs contained only application startup and shutdown messages. The trials cover one interactive bill on this host.
 
-## Reproduce locally
+## Reproduce locally at the E01 revision
+
+These commands describe the original E01 test environment. For the current xUnit and browser suites, follow the [README](../../README.md#run-the-checks).
 
 Run from the repository root. The editor is available at [localhost:8080](http://127.0.0.1:8080).
 
