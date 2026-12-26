@@ -10,9 +10,9 @@
 </head>
 <body>
   <header><nav>
-    <a class="brand" href="/"><span aria-hidden="true" class="brand-mark">÷</span>Campuchia</a>
-    <a href="/" id="events-link">Sự kiện</a>
-    <button id="logout">Đăng xuất</button>
+    <a class="brand" href="/"><img src="/brand.svg" alt="">Campuchia</a>
+    <a href="/" id="events-link" class="icon-label">Sự kiện</a>
+    <button id="logout" class="quiet icon-label">Đăng xuất</button>
   </nav></header>
   <p id="page-error" role="alert" hidden class="warning"></p>
   <main id="events" hidden>
@@ -29,30 +29,46 @@
     </div>
   </main>
   <main id="event" hidden>
-    <div class="editbar">
-      <a href="/">← Sự kiện</a>
+    <section class="event-hero" aria-labelledby="event-title">
+      <div class="event-cover">
+        <img class="event-art" src="/event-art.svg" alt="">
+        <div class="cover-copy">
+          <div class="event-title-line">
+            <h1 id="event-title" class="wrap"></h1>
+            <span id="event-state" class="event-badge"></span>
+          </div>
+          <div id="metadata" class="event-meta"></div>
+          <div class="share-actions">
+            <button class="primary icon-label" id="share-event">Chia sẻ</button>
+            <button class="outline icon-label" id="edit-details">Sửa thông tin</button>
+            <button class="outline icon-label" id="open-preview">Bạn bè</button>
+          </div>
+        </div>
+      </div>
+      <dl id="event-stats" class="event-stats"></dl>
+    </section>
+    <div class="event-columns">
+      <section class="panel event-members">
+        <div class="heading">
+          <h2>Thành viên <span class="count" id="member-count"></span></h2>
+          <button type="button" class="quiet icon-label" id="add-member">Thêm người</button>
+        </div>
+        <p id="member-progress" class="hint"></p>
+        <div id="roster"></div>
+      </section>
+      <section class="panel event-expenses">
+        <div class="heading">
+          <h2>Khoản chi <span class="count" id="expense-count"></span></h2>
+          <button type="button" class="quiet icon-label" id="add-expense">Thêm khoản chi</button>
+        </div>
+        <div id="expenses"></div>
+        <div class="total"><span>Tổng cộng</span><strong id="total"></strong></div>
+      </section>
+    </div>
+    <div class="event-footer">
+      <time id="event-updated" class="hint icon-label"></time>
       <p id="save-status" role="status"></p>
     </div>
-    <section class="panel">
-      <div class="heading event-heading">
-        <div class="wrap"><h1 id="event-title"></h1><p id="metadata"></p></div>
-        <button id="edit-details">Sửa thông tin</button>
-      </div>
-      <div class="heading"><h2>Thành viên <span class="count" id="member-count">0</span></h2>
-        <button type="button" id="add-member">Thêm người</button></div>
-      <div id="roster"></div>
-    </section>
-    <section class="panel">
-      <div class="heading"><h2>Khoản chi <span class="count" id="expense-count">0</span></h2>
-        <button type="button" id="add-expense" disabled>Thêm khoản chi</button></div>
-      <div id="expenses"><p class="empty">Chưa có khoản chi.</p></div>
-      <div class="total"><span>Tổng chi</span><strong id="total">0 ₫</strong></div>
-    </section>
-    <section class="panel">
-      <div class="heading"><h2>Phần chia từng người</h2></div>
-      <div id="shares"></div>
-      <div class="total collect"><span>Còn phải thu</span><strong id="collect">0 ₫</strong></div>
-    </section>
   </main>
   <dialog id="editor" aria-labelledby="dialog-title">
     <form novalidate>
@@ -100,6 +116,35 @@
         <button type="button" id="delete" class="danger" hidden>Xóa khoản chi</button>
         <button type="button" id="cancel">Hủy</button>
         <button type="submit" class="primary" id="submit">Thêm</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="sharing-dialog" aria-labelledby="sharing-title">
+    <form>
+      <h2 id="sharing-title"></h2>
+      <div id="sharing-preview"></div>
+      <div id="share-link" hidden>
+        <div class="sharing-setting">
+          <div>
+            <p id="sharing-label">Chia sẻ liên kết</p>
+            <p id="sharing-state" class="hint" role="status"></p>
+          </div>
+          <button type="button" id="sharing-switch" class="sharing-switch" role="switch"
+            aria-labelledby="sharing-label" aria-checked="false"></button>
+        </div>
+        <label for="share-url">Liên kết sự kiện</label>
+        <input id="share-url" readonly>
+        <div class="share-actions">
+          <button type="button" class="outline icon-label" id="copy-link">Sao chép liên kết</button>
+          <button type="button" class="outline icon-label" id="device-share" hidden>Chia sẻ qua thiết bị</button>
+        </div>
+        <p id="sharing-note" role="status"></p>
+      </div>
+      <p id="sharing-disclosure" class="warning wrap"></p>
+      <p id="sharing-error" class="error" role="alert"></p>
+      <footer>
+        <button type="button" id="sharing-cancel">Quay lại</button>
+        <button type="submit" class="primary" id="sharing-confirm">Xuất bản</button>
       </footer>
     </form>
   </dialog>

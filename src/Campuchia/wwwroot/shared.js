@@ -1,0 +1,72 @@
+import { byId } from "./breakdown.js";
+import { renderFriend } from "./friend-view.js";
+
+const path = "/api/shared/" + location.pathname.split("/")[2];
+const bill = byId("shared-bill");
+const notice = byId("shared-notice");
+const retry = byId("shared-retry");
+let stream;
+let pending = false;
+let loading = false;
+let last;
+
+function message(text, canRetry) {
+  last = undefined;
+  bill.replaceChildren();
+  bill.hidden = true;
+  document.title = "Phần chia · Campuchia";
+  notice.textContent = text;
+  notice.hidden = false;
+  retry.hidden = !canRetry;
+}
+
+async function refresh() {
+  pending = true;
+  if (loading) return;
+  loading = true;
+  try {
+    while (pending) {
+      pending = false;
+      const response = await fetch(path, { cache: "no-store" });
+      if (response.status === 404) {
+        stream?.close();
+        stream = undefined;
+        message("Không tìm thấy sự kiện", false);
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const json = await response.text();
+      if (!navigator.onLine) throw new Error();
+      if (json !== last) {
+        const view = JSON.parse(json);
+        renderFriend(bill, view);
+        document.title = view.title + " · Campuchia";
+        last = json;
+      }
+      bill.hidden = false;
+      notice.hidden = true;
+      retry.hidden = true;
+      if (!stream || stream.readyState === EventSource.CLOSED) {
+        stream = new EventSource(path + "/updates");
+        stream.onmessage = refresh;
+        stream.onerror = refresh;
+      }
+    }
+  } catch {
+    message("Không thể tải sự kiện. Vui lòng kiểm tra kết nối.", true);
+  } finally {
+    loading = false;
+  }
+}
+
+function revalidate() {
+  bill.hidden = true;
+  refresh();
+}
+
+retry.onclick = revalidate;
+window.addEventListener("focus", revalidate);
+window.addEventListener("online", revalidate);
+window.addEventListener("offline", () => message("Hãy kết nối lại để xem sự kiện.", true));
+window.addEventListener("pageshow", event => { if (event.persisted) revalidate(); });
+refresh();

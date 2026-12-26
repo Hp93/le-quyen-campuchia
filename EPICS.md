@@ -33,9 +33,9 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 ## E03 · Publish a read-only friend page
 
-**Deliver** a preview, visibility warning, publication and a revocable link with copy and device sharing. Lock the event ID on publication. Show the event name, date, member count, number still to pay, overall status, last update and expandable rows. Anyone with the link can inspect everyone’s breakdown. Keep host tools and private records out of shared responses.
+**Deliver** a preview, a visibility warning and one permanent friend link derived from the event code. First publication locks the code and turns sharing on. The owner can turn that link off and back on, copy it or share it through the device. Every saved edit is immediately available at the same URL and refreshes open friend pages. Show the event name, date, member count, number still to pay, overall status, last update and expandable rows. Keep host tools and private records out of shared responses.
 
-**Test** with a saved event and a sample payment for Lan. On two signed-out phones, see four members, two still to pay and **Đang diễn ra**. The host row is gray, Lan green and Minh and An amber with **Cần thanh toán**. Reject guest writes. Revoke the link and verify both browsers lose access on refresh. No payment service is required.
+**Test** with a saved event and a sample payment for Lan. On two signed-out phones, see four members, two still to pay and **Đang diễn ra**. The host row is gray, Lan green and Minh and An amber with **Cần thanh toán**. Reject guest writes. Save a bill edit and verify both viewers see it. Turn sharing off and check for HTTP 404. Turn it back on and open the same bookmark on both phones. [Solution](document/E03/solution.md) · [Acceptance criteria](document/E03/acceptance.md)
 
 ## E04 · Record payments manually
 
@@ -43,11 +43,11 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 **Test** on the published example. Reject an empty reason. Confirm Lan’s 310,000 twice with the same submission. Record one receipt, show **✓ Đã thanh toán** and leave 460,000 to collect. Settle everyone, then reverse Lan’s receipt. Only Lan reopens. Guests never see the reason.
 
-**Release checkpoint** — E01–E04 support a complete manual workflow. Friends pay outside the app. Keep published bills fixed until E05 and hide QR actions until the bank workflow is ready.
+**Release checkpoint** — E01–E04 support a complete manual workflow. Friends pay outside the app. Published edits use current saved data. Hide QR actions until the bank workflow is ready.
 
 ## E05 · Correct published bills and record refunds
 
-**Deliver** a before-and-after preview for edits to expenses and participants, including settled events. Keep the previous publication visible until confirmation and retain the same link, identities and receipts. Track amounts to collect and refund separately. Record full refunds sent outside the app with a reason and history.
+**Deliver** a before-and-after balance preview before saving corrections, including edits to settled events. A successful save updates the live bill on its permanent link and retains identities and receipts. Track amounts to collect and refund separately. Record full refunds sent outside the app with a reason and history.
 
 **Test** from two copies of the example after Lan pays. Adding a 120,000 taxi for the host, Lan and Minh reopens 40,000 for Lan. Reducing karaoke to 270,000 instead creates a 30,000 refund. Highlight the host and Lan until the refund is recorded. If Lan’s share later becomes 300,000, collect only 20,000.
 

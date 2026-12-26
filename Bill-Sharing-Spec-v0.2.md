@@ -1,6 +1,6 @@
 # Campuchia · Shared bills for events
 
-**Product specification · Version 0.2 · Revision 3 · 24 December 2026**
+**Product specification · Version 0.2 · Revision 4 · 25 December 2026**
 
 **Release 1** · Mobile-friendly website · Vietnamese interface · VND
 
@@ -12,7 +12,7 @@ One person pays the bills. Every friend can check their share, see how it was ca
 | --- | --- |
 | Host | Only the owner can sign in with their designated Google account and manage events. There is no public registration. |
 | Expenses | The host pays every expense. Each selected person gets the same whole-VND share, rounded down per expense. The host covers any remainder, even when excluded. |
-| Visibility | Everyone with the shared link can see all names, balances, payment statuses and expense breakdowns. Anyone can open any available QR. |
+| Visibility | While sharing is on, anyone who knows or guesses the event code can open its permanent link, see all names, balances, payment statuses and expense breakdowns, and open any available QR. |
 | Recipient | One personal TPBank account belonging to the host. The host links the bank to SePay outside Campuchia. Only the receiving details and integration settings are managed here. |
 | Repayment | Each QR contains a fixed whole-VND amount and fixed transfer message. There is no partial-payment option. |
 | Confirmation | SePay reports incoming transfers. The host can also confirm full cash payments and verified bank transfers with a required reason. A settled debt displays **✓ Đã thanh toán** instead of the QR. |
@@ -63,7 +63,7 @@ The first example creates a **new debt after a completed payment**. For a reques
 ### Set up and sign in
 
 - Offer **Đăng nhập bằng Google** only in the host area. Allow only the designated owner account. Friends need no account. Use the host's separate authenticated session for management, even on the same device as the shared page.
-- Open **Sự kiện** from the Campuchia header. Display a table with one selectable row per event. Include its name, ID, active member count, date, settled friends out of those with a balance or history, total spending, amount still to collect, refunds due and status. Reflow each row with labels on small screens. Open drafts in the editor and published events in the host dashboard.
+- Open **Sự kiện** from the Campuchia header. Display a table with one selectable row per event. Include its name, ID, active member count, date, settled friends out of those with a balance or history, total spending, amount still to collect, refunds due and status. Reflow each row with labels on small screens. Open the same owner page for every event. Use **Sửa thông tin**, member controls and **Khoản chi → Thêm khoản chi** on that page in all sharing states.
 - Open **Tài khoản → Tài khoản nhận tiền** to set up the recipient and SePay separately. Support drafts and previews while disconnected. Section 6 defines the two tests and the live QR requirements.
 
 ### Build the event
@@ -76,9 +76,9 @@ The first example creates a **new debt after a completed payment**. For a reques
 
 ### Publish and revise
 
-- Preview the same summary friends will see. Show a disclosure that anyone with the link can see the group breakdown and open other people's payment codes. Offer **Sao chép liên kết** and the device share sheet.
-- Keep one stable link across edits. Show the latest revision time. The host can revoke or replace a link if it was forwarded too far.
-- Allow changes to expenses, amounts and participants after publication or settlement. Keep the last published version visible until the host confirms the new version. Preview old and new balances, reopened rows and potential refunds.
+- Preview the same summary friends will see. Before turning sharing on, explain that anyone who knows or guesses the event code can see the group breakdown and open other people's available payment codes. Offer **Sao chép liên kết** and the device share sheet.
+- Publishing locks the event code and turns on its permanent link, for example `/s/TAP1`. The owner can turn sharing off at any time. The link returns HTTP 404 while off. Turning it back on restores the exact same URL for everyone who had it.
+- A successful save to a published or settled event immediately changes the bill served to viewers. Open friend pages refresh automatically. Show the time of the last saved bill or balance change. For corrections involving payments, preview old and proposed balances, reopened rows and potential refunds before saving.
 - Preserve stable participant identities and prior receipts. If removing someone who has paid, keep their history and any refund obligation. Renaming a person must never move their payments to a different person.
 - Display **Còn phải thu** and **Cần hoàn lại** separately. Show unresolved bank receipts privately. Do not claim the event is fully settled while refunds or known payment disputes remain.
 
@@ -90,7 +90,7 @@ The first example creates a **new debt after a completed payment**. For a reques
 2. **Choose a payment.** Label the action **Xem mã QR**. Before displaying a code, fetch the latest request from the server. Show “Thanh toán cho phần của Minh”, the exact amount, TPBank, beneficiary, destination account and fixed message.
 3. **Pay through a banking app.** Show the QR at a readable size. Offer image saving for banking apps that support importing a QR from the gallery. Display the exact fields for verification. Neither amount nor message is editable in this app.
 4. **Wait for confirmation.** Refresh immediately when the browser regains focus and every five seconds while the payment view is visible. Provide **Kiểm tra trạng thái**. If delayed, show “Nếu bạn đã chuyển khoản, vui lòng không chuyển lại. Hãy liên hệ người tạo nhóm.” A guest cannot mark a payment complete.
-5. **Update every open page.** On confirmation, remove the QR from list, detail and open payment views. Display **✓ Đã thanh toán** with text and icon. If a revision changes the request, close the old QR and show what changed before offering a new one.
+5. **Update every open page.** On confirmation, remove the QR from list, detail and open payment views. Display **✓ Đã thanh toán** with text and icon. If a saved change affects the request, close the old QR and show what changed before offering a new one.
 6. **Handle stale data.** Offline or outdated views must ask the viewer to reconnect before presenting a QR. Previously saved images can still be used outside the app. Section 6 describes how to handle those transfers.
 
 Design for phones first. Support a 360-pixel screen, legible VND amounts such as **310.000 ₫**, clear touch targets, keyboard navigation and statuses that do not rely on color.
@@ -220,29 +220,29 @@ Returning an uncredited transfer never reduces net repayments. A refund after a 
 
 - Accept HTTPS POST requests on a dedicated server endpoint. Read `X-SePay-Timestamp` and `X-SePay-Signature`. Verify SePay's HMAC-SHA256 signature over the signing timestamp, a dot and the original request bytes with a trusted library. Check the timestamp within five minutes and compare signatures in constant time. Keep secrets server-side.
 - Validate the destination, direction, amount, transaction ID and code. Deduplicate by environment and SePay transaction ID using a database uniqueness constraint. Persist valid events before acknowledging them with HTTP 200 and `{"success":true}` within 30 seconds. Retry unfinished processing safely.
-- Serialize expense publication and payment updates for the affected event. Recheck request state and amount while saving. If a payment commits first, include it in the revision. If a changed request is retired first, review its late transfer.
+- Serialize expense saves and payment updates for the affected event. Recheck request state and amount while saving. If a payment commits first, include it when recalculating balances. If a changed request is retired first, review its late transfer.
 - Recover missed events through SePay replay or periodic reconciliation where available. Use the same deduplication path. Target visible confirmation within ten seconds of accepting a matching webhook on an active page. Bank delivery time is separate.
 
 ## 7. Access and records
 
 **Host sign-in.** Configure the owner's Google email address privately before enabling host access. Verify the Google ID token on the server using Google's library and check its audience, issuer and expiry. Match the verified Google-hosted email address to the configured owner before creating a host session. Use Google's stable account identifier (`sub`) to associate the account with its events. Deny other accounts and deny access if the owner is unconfigured. The first person to sign in cannot claim ownership. Check the host session for every management action. Use secure session cookies, sign-out and CSRF protection.
 
-**Shared link.** Use an unguessable revocable token. Permit read-only access to the published event, the complete shared breakdown and current QR instructions for any payable friend in that event. Reject cross-event access and every unauthorized write. Disable indexing and shared caching. Redact URLs, bank details and messages from application logs. Revocation blocks future page and QR access, including bookmarked payment URLs. It cannot erase downloaded images.
+**Shared link.** Build one read-only URL from the event's unique four-character code. Check sharing status on every public page, data and payment request. Draft, sharing-off and unknown events return the same HTTP 404. While sharing is on, return the current breakdown and any available QR instructions for that event only. Keep management actions owner-only. Disable indexing and shared caching. Redact URLs, bank details and messages from application logs. Switching sharing off also blocks bookmarked payment URLs. Previously downloaded images remain on the viewer's device.
 
 **Private data.** Keep the host's account balance, personal bank feed, sender details, review notes, login identifier and credentials out of shared responses. Expose the intended recipient details only where necessary for payment. Minimize retained payment evidence and avoid importing unrelated bank activity.
 
 | Record | Required information |
 | --- | --- |
-| Event | Host, title, date, event ID, last assigned member ID, publication state, current revision, hashed share token and revocation time |
+| Event | Host, title, date, unique event code, last assigned member ID, sharing status (draft, on or off) and latest update time |
 | Participant | Stable internal ID, event, short member ID, last QR version, display name, roster order, host flag and archived state |
-| Expense revision | Label, payer, total VND, selected people, equal share per person and separate host remainder |
+| Expense | Current label, payer, total VND and selected people. Calculate equal shares and the separate host remainder from these values. |
 | Receiving configuration | Environment, bank, account number, beneficiary, secret references, test results and timestamps |
 | Payment request | Participant, event, generation, exact amount, fixed reference, destination and status |
 | Bank receipt | Environment, SePay ID, relevant transfer fields, time and matching result |
 | Confirmed event | Person, amount, source, payment or refund, time, optional linked receipt and reversal reference |
 | Review and audit history | Affected request, reason, outcome, host or system actor, timestamp and previous values |
 
-Keep a published snapshot and append payment events. A new calculation must never overwrite an earlier payment. Use a version check when two host tabs are open. If another tab or a new payment changes the preview, show the updated figures and request confirmation again.
+Read the current saved event and its payment records together. Append payment entries and retain earlier receipts when recalculating. If another host tab or a payment changes the figures under review, show the updated figures and request confirmation before applying the pending edit.
 
 ## 8. Acceptance tests
 
@@ -253,7 +253,7 @@ Keep a published snapshot and append payment events. A new calculation must neve
 | 03 | Select only Lan and Minh for ice cream | Host remains payer and receives no ice cream share |
 | 04 | Split 100,000 among Lan, Minh and An, excluding the host | Each owes 33,333. Host covers 1. Collect 99,999 regardless of display order |
 | 05 | Enter a zero or fractional amount, or select nobody | No invalid expense is saved |
-| 06 | Open the group link without signing in on two devices | Both see all names, statuses and breakdowns and can open each available QR |
+| 06 | Open the group link without signing in on two devices, then save an expense change as the host | Both see all names, statuses and breakdowns, receive the saved change on the same page and can open each available QR |
 | 07 | Decode Lan's and Minh's QRs | Same TPBank destination and amount, different fixed messages. No amount editor |
 | 08 | Pay Lan's exact request and replay the notification concurrently | One credit. Both browsers remove Lan's QR. Minh still owes 310,000 |
 | 09 | Send 200,000 against 310,000, then send 110,000 | No automatic credit or partial QR. Show **Đang kiểm tra** |
@@ -265,7 +265,7 @@ Keep a published snapshot and append payment events. A new calculation must neve
 | 15 | Confirm cash or a verified transfer manually | Block a missing reason. Full confirmation removes the QR. A late callback cannot double-count |
 | 16 | Submit an invalid signature, unrelated account or outgoing event | No change to the bill |
 | 17 | Race a confirmed payment with an expense edit | Exactly one receipt. Apply the serialized result or request review |
-| 18 | Revoke a group link | Old link and direct QR requests stop working |
+| 18 | Turn sharing off, edit the event, then turn sharing on | The group page, its data and direct QR requests return 404 while off. The original group URL works again and shows the latest saved bill. |
 | 19 | Finish all payments and refunds, then add an expense | Settled event reopens only for affected balances |
 | 20 | Test Vietnamese on a phone, including accents and long names | Amounts, statuses and payment actions are readable without horizontal scrolling |
 | 21 | Split 100,000 among the host, Lan and Minh | Each share is 33,333. Host covers the extra 1. Collect 66,666 |
@@ -276,7 +276,7 @@ Keep a published snapshot and append payment events. A new calculation must neve
 | 26 | Open the example friend link after Lan pays | Four members, two to pay, ongoing. Gray host, green Lan, amber Minh and An. No management dashboard |
 | 27 | Settle everyone, then reduce a paid share | Zero to pay. Highlight host and recipient until refund is recorded, then return host to gray and mark complete |
 | 28 | Customize the proposed event ID and publish | Reject duplicates. Lock the ID. Equal amounts get distinct references. Replacing a QR changes only its version |
-| 29 | Open Sự kiện and select draft and published rows on mobile and desktop | All columns remain readable. Rows open the editor or dashboard respectively |
+| 29 | Open Sự kiện and select draft and published rows on mobile and desktop | All columns remain readable. Both rows open the same owner layout and support editing directly on the event page. |
 | 30 | Reveal, hide, reveal and reopen the receiving account | Masked again. Leading zeros survive. The payment view still shows the full recipient |
 | 31 | Test a wrong bank account, invalid API token and missing webhook separately | Explain each failure, offer retry and withhold live QRs. Tests never credit balances |
 | 32 | Change the recipient or switch environments | Previous verification cannot enable the new configuration. Retire affected requests and preserve history |

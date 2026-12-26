@@ -16,9 +16,15 @@ public sealed record DraftExpense(string Id, string Label, long Amount, string[]
 
 public sealed record DraftBill(string HostId, RosterMember[] Members, DraftExpense[] Expenses);
 
-public sealed record Draft(long Id, string Title, string Date, string Code, long Revision, DraftBill Bill, Breakdown Result);
+public sealed record Draft(long Id, string Title, string Date, string Code, long Revision, DraftBill Bill, Breakdown Result,
+    string ShareStatus, string UpdatedAt)
+{
+    public FriendView? View { get; init; }
+}
 
-public sealed class Events(Database database)
+public sealed record SharingChange(string From, string To);
+
+public sealed class Events(Database database, ShareUpdates updates, SettlementReader settlements)
 {
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -59,13 +65,19 @@ public sealed class Events(Database database)
         {
             var draft = Load(tx, account, id)!;
 
+            var view = View(tx, draft, includeLines: false);
+
+            var owing = view.Members.Where(member => member.NeedsSettlementTracking).ToArray();
+
             return new
             {
-                draft.Id, draft.Title, draft.Code, draft.Date,
-                count = draft.Bill.Members.Length,
-                owing = draft.Result.Members.Count(m => m.Id != draft.Bill.HostId && m.CostVnd > 0),
+                draft.Id, draft.Title, draft.Code, draft.Date, draft.ShareStatus, view.Status,
+                count = view.ActiveMemberCount,
+                owing = owing.Length,
+                settled = owing.Count(m => m.Status is "paid" or "refunded"),
                 total = draft.Result.TotalVnd,
-                collect = draft.Result.CollectVnd
+                collect = owing.Sum(m => m.DueVnd),
+                refund = owing.Sum(m => m.RefundDueVnd)
             };
         }).ToArray();
     }
@@ -76,7 +88,9 @@ public sealed class Events(Database database)
 
         using var tx = connection.BeginTransaction(deferred: true);
 
-        return Load(tx, account, id);
+        var draft = Load(tx, account, id);
+
+        return draft is null ? null : draft with { View = View(tx, draft) };
     }
 
     public Draft Create(long account, CreateDraft input)
@@ -93,7 +107,11 @@ public sealed class Events(Database database)
         var existing = tx.Number("SELECT EventId FROM Events WHERE AccountId = @p0 AND CreateKey = @p1", account, key);
 
         if (existing.HasValue)
-            return Load(tx, account, existing.Value)!;
+        {
+            var saved = Load(tx, account, existing.Value)!;
+
+            return saved with { View = View(tx, saved) };
+        }
 
         var (title, date, code) = Details(tx, input.Title, input.Date, input.Code, 0);
 
@@ -107,6 +125,8 @@ public sealed class Events(Database database)
         tx.Execute("INSERT INTO Members (EventId, MemberNo, DisplayName) VALUES (@p0, 0, @p1)", id, name);
 
         var draft = Load(tx, account, id)!;
+
+        draft = draft with { View = View(tx, draft) };
 
         tx.Commit();
 
@@ -125,11 +145,14 @@ public sealed class Events(Database database)
             return Results.NotFound();
 
         if (draft.Revision != change.Revision)
-            return Results.Conflict(draft);
+            return Results.Conflict(draft with { View = View(tx, draft) });
 
         switch (change.Kind)
         {
             case "details":
+                if (draft.ShareStatus != "draft" && !string.Equals(change.Code, draft.Code, StringComparison.OrdinalIgnoreCase))
+                    throw new BillError("code", "code_locked");
+
                 var (title, date, code) = Details(tx, change.Title, change.Date, change.Code, id);
 
                 tx.Execute("UPDATE Events SET Title = @p0, EventDate = @p1, EventCode = @p2 WHERE EventId = @p3",
@@ -161,7 +184,11 @@ public sealed class Events(Database database)
         // Recalculate before commit so invalid totals or selections roll back the entire edit.
         var updated = Load(tx, account, id)!;
 
+        updated = updated with { View = View(tx, updated) };
+
         tx.Commit();
+
+        updates.Notify(id);
 
         return Results.Ok(updated);
     }
@@ -169,15 +196,99 @@ public sealed class Events(Database database)
     #endregion
 
 
+    #region Sharing
+
+    public FriendView? Preview(long account, long id)
+    {
+        using var connection = database.Open();
+
+        using var tx = connection.BeginTransaction(deferred: true);
+
+        var draft = Load(tx, account, id);
+
+        return draft is null ? null : View(tx, draft);
+    }
+
+    public IResult Share(long account, long id, SharingChange change)
+    {
+        using var connection = database.Open();
+
+        using var tx = connection.BeginTransaction(deferred: false);
+
+        var draft = Load(tx, account, id);
+
+        if (draft is null)
+            return Results.NotFound();
+
+        if ((change.From, change.To) is not (("draft", "on") or ("on", "off") or ("off", "on")))
+            throw new BillError("sharing", "invalid_sharing");
+
+        if (draft.ShareStatus == change.To)
+            return Results.Ok(new { shareStatus = change.To, path = "/s/" + draft.Code });
+
+        if (draft.ShareStatus != change.From)
+            return Results.Conflict(new { shareStatus = draft.ShareStatus });
+
+        if (draft.ShareStatus == "draft" && draft.Bill.Expenses.Length == 0)
+            throw new BillError("expenses", "publish_requires_expense");
+
+        tx.Execute("UPDATE Events SET ShareStatus = @p0 WHERE EventId = @p1 AND AccountId = @p2",
+            change.To, id, account);
+
+        tx.Commit();
+
+        updates.Notify(id);
+
+        return Results.Ok(new { shareStatus = change.To, path = "/s/" + draft.Code });
+    }
+
+    public long? SharedId(string code)
+    {
+        using var connection = database.Open();
+
+        using var tx = connection.BeginTransaction(deferred: true);
+
+        return FindShared(tx, code);
+    }
+
+    public FriendView? Shared(string code)
+    {
+        using var connection = database.Open();
+
+        using var tx = connection.BeginTransaction(deferred: true);
+
+        var id = FindShared(tx, code);
+
+        return id.HasValue ? View(tx, Load(tx, null, id.Value)!) : null;
+    }
+
+    #endregion
+
+
     #region Reading and validating the bill
 
-    private static Draft? Load(SqliteTransaction tx, long account, long id)
+    private static long? FindShared(SqliteTransaction tx, string code) =>
+        tx.Number("SELECT EventId FROM Events WHERE EventCode = @p0 AND ShareStatus = 'on'", code);
+
+    private FriendView View(SqliteTransaction tx, Draft draft, bool includeLines = true)
+    {
+        var facts = settlements.Read(tx, draft.Id);
+
+        var archived = facts.Members.Count == 0 ? [] : tx.Query("""
+            SELECT MemberId, DisplayName, MemberNo FROM Members
+            WHERE EventId = @p0 AND Archived = 1 ORDER BY MemberNo
+            """, r => new RosterMember(r.GetInt64(0).ToString(), r.GetString(1), ShortCode(r.GetInt32(2), 3)), draft.Id);
+
+        return FriendView.Build(draft, facts, archived, includeLines);
+    }
+
+    private static Draft? Load(SqliteTransaction tx, long? account, long id)
     {
         var info = tx.Query("""
-            SELECT Title, EventDate, EventCode, Revision FROM Events
-            WHERE AccountId = @p0 AND EventId = @p1
-            """, r => new { Title = r.GetString(0), Date = r.GetString(1), Code = r.GetString(2), Revision = r.GetInt64(3) },
-            account, id).SingleOrDefault();
+            SELECT Title, EventDate, EventCode, Revision, ShareStatus, UpdatedAt FROM Events
+            WHERE EventId = @p0 AND (@p1 IS NULL OR AccountId = @p1)
+            """, r => new { Title = r.GetString(0), Date = r.GetString(1), Code = r.GetString(2), Revision = r.GetInt64(3),
+                ShareStatus = r.GetString(4), UpdatedAt = r.GetString(5) }, id, (object?)account ?? DBNull.Value).SingleOrDefault();
 
         if (info is null)
             return null;
@@ -205,7 +316,7 @@ public sealed class Events(Database database)
             members.Select(m => new Member(m.Id, m.Name)).ToArray(),
             expenses.Select(e => new Expense(e.Id, e.Label, e.Amount, e.ParticipantIds)).ToArray()));
 
-        return new Draft(id, info.Title, info.Date, info.Code, info.Revision, bill, result);
+        return new Draft(id, info.Title, info.Date, info.Code, info.Revision, bill, result, info.ShareStatus, info.UpdatedAt);
     }
 
     private static (string, string, string) Details(SqliteTransaction tx, string? title, string? date, string? code, long id)

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -15,6 +16,7 @@ public sealed class TestHost : IAsyncLifetime
 {
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("CampuchiaTests-");
     private readonly X509Certificate2 certificate = CreateCertificate();
+    private readonly TestSettlementReader settlements = new();
     private WebApplication app = null!;
 
     public string? AllowedEmail
@@ -76,6 +78,8 @@ public sealed class TestHost : IAsyncLifetime
 
     internal SqliteConnection OpenDatabase() => app.Services.GetRequiredService<Database>().Open();
 
+    internal void SetSettlement(long eventId, SettlementFacts facts) => settlements.ByEvent[eventId] = facts;
+
 
     private async Task Start(int port)
     {
@@ -94,6 +98,8 @@ public sealed class TestHost : IAsyncLifetime
             server.Listen(IPAddress.Loopback, port, endpoint => endpoint.UseHttps(certificate)));
 
         builder.Services.AddSingleton<GoogleLogin, TestLogin>();
+
+        builder.Services.AddSingleton<SettlementReader>(settlements);
 
         app = CampuchiaApp.Build(builder);
 
@@ -137,5 +143,14 @@ public sealed class TestHost : IAsyncLifetime
 
         // A second admitted identity exercises isolation between different event owners.
         public override bool Allows(string email) => base.Allows(email) || email == "fixture-b@gmail.com";
+    }
+
+    private sealed class TestSettlementReader : SettlementReader
+    {
+        public ConcurrentDictionary<long, SettlementFacts> ByEvent { get; } = new();
+
+
+        public override SettlementFacts Read(SqliteTransaction transaction, long eventId) =>
+            ByEvent.TryGetValue(eventId, out var facts) ? facts : base.Read(transaction, eventId);
     }
 }
