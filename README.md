@@ -1,6 +1,6 @@
 # Campuchia
 
-Campuchia is a Vietnamese bill-sharing app. The host records expenses in VND, chooses who shared each one and saves private event drafts in SQLite.
+Campuchia is a Vietnamese bill-sharing app. The host records expenses in VND, chooses who shared each one and can publish the current bill at a permanent event link.
 
 ## Build and run locally
 
@@ -50,7 +50,7 @@ Choose **Sự kiện → Tạo sự kiện**. Campuchia uses your Google profile
 
 ### Reset the development database
 
-After a schema change, stop the app and delete the old SQLite database. This clears local accounts, sessions and events.
+The E03 upgrade adds sharing status automatically and keeps existing drafts private. To start over with an empty development database, stop the app and delete the old SQLite file. This clears local accounts, sessions and events.
 
 ```powershell
 Remove-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db'

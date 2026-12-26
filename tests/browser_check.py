@@ -173,15 +173,22 @@ def run(page):
     expect(desktop.locator("#total")).to_have_text("1.040.000 ₫")
     desktop.close()
     for index, count in [(1, 3), (3, 1)]:
-        summary = loc("summary").nth(index)
+        summary = loc("#roster details[data-member] > summary").nth(index)
         summary.focus()
         page.keyboard.press("Enter")
-        expect(loc("details").nth(index).locator(".detail")).to_have_count(count)
-    expect(loc("details").nth(1).locator(".detail small").last).to_have_text("Cùng chia (2): Lan, Minh")
+        expect(loc("#roster details[data-member]").nth(index).locator(".detail")).to_have_count(count)
+    lan = loc('#roster [data-member="001"]')
+    expect(lan.locator(".detail small").last).to_have_text("· 80.000 ₫ / 2 người")
+    expect(lan.locator(".detail .amount").last).to_have_text("40.000 ₫")
+    expect(lan.locator(".breakdown-total")).to_contain_text("Tổng phần chia")
+    expect(lan.locator(".breakdown-participants p").last).not_to_be_visible()
+    lan.locator(".breakdown-participants summary").click()
+    expect(lan.locator(".breakdown-participants p").last).to_have_text("Kem · Lan, Minh")
     long_name = "Nguyễn" * 8
     add_person(long_name)
     check_totals("1.040.000", "770.000")
-    expect(loc("details").nth(1)).to_have_attribute("open", "")
+    expect(lan).to_have_attribute("open", "")
+    expect(lan.locator(".breakdown-participants")).to_have_attribute("open", "")
     loc(".expense").first.click()
     expect(loc("#participants :checked")).to_have_count(4)
     expect(page.get_by_role("checkbox", name=long_name)).not_to_be_checked()
@@ -226,7 +233,7 @@ def run(page):
         delete_first()
     check_totals("0", "0")
     page.reload()
-    loc(".person").last.click()
+    loc(".edit-member").last.click()
     loc("#delete").click()
     submit()
 
@@ -239,8 +246,9 @@ def run(page):
     assert len(posts) == before + 1
     check_totals("100.000", "99.999")
     loc("summary").first.click()
-    expect(loc("details").first.locator(".detail small")).to_have_text("Cùng chia (3): Lan, Minh, An")
-    expect(loc("details").first.locator(".detail")).to_contain_text("Phần lẻ người tạo nhóm chịu1 ₫")
+    host_detail = loc('#roster [data-member="000"] .breakdown')
+    expect(host_detail.locator(".detail small")).to_have_text("· 100.000 ₫ / 3 người")
+    expect(host_detail).to_contain_text("Phần lẻ người tạo nhóm chịu1 ₫")
 
     # Retain old totals and retry exactly the same candidate after transport failure.
     loc(".expense").click()
@@ -303,18 +311,18 @@ def run(page):
         expect(loc("#collect")).to_have_text(collect + " ₫")
         for _ in range(repeat):
             delete_first()
-    loc(".person").nth(2).click()
+    loc(".edit-member").nth(1).click()
     loc("#name").fill("Minh P.")
     submit()
-    expect(loc(".person").nth(2)).to_contain_text("002")
-    loc(".person").nth(3).click()
+    expect(loc('#roster [data-member="002"]')).to_contain_text("Minh P. · 002")
+    loc(".edit-member").nth(2).click()
     loc("#delete").click()
     submit()
     add_person("Minh T.")
-    expect(loc(".person").last).to_contain_text("005")
+    expect(loc('#roster [data-member="005"]')).to_contain_text("Minh T. · 005")
     start_expense("Một người", "30000", ["Minh T."])
     submit()
-    loc(".person").last.click()
+    loc(".edit-member").last.click()
     loc("#delete").click()
     expect(loc("#delete-prompt")).to_contain_text("Một người")
     loc("#submit").click()
@@ -346,10 +354,124 @@ def run(page):
     assert not errors, errors
 
 
+def check_sharing(browser):
+    phone = {"viewport": {"width": 360, "height": 740}, "ignore_https_errors": True}
+    owner = browser.new_context(permissions=["clipboard-read", "clipboard-write"], **phone)
+    first = browser.new_context(**phone)
+    second = browser.new_context(**phone)
+    auth = login(owner, "fixture-a")
+    saved = owner.request.post(events, headers=auth, data={
+        "createKey": str(uuid.uuid4()), "code": "LIV3", "title": "Đi chơi cuối tuần",
+        "date": "2026-12-24"
+    }).json()
+    event_id = str(saved["id"])
+    changes = events + "/" + event_id + "/changes"
+    saved = owner.request.post(changes, headers=auth, data={
+        "revision": saved["revision"], "kind": "addMember", "name": "Lan Nguyễn có tên rất dài"
+    }).json()
+    owner.request.post(changes, headers=auth, data={
+        "revision": saved["revision"], "kind": "addExpense", "label": "Ăn trưa",
+        "amount": 600000, "participantIds": [m["id"] for m in saved["bill"]["members"]]
+    }).json()
+    manage = owner.new_page()
+    left, right = first.new_page(), second.new_page()
+    shared = base + "/s/LIV3"
+    manage.goto(base + "/events/" + event_id)
+    main_url = manage.url
+    expect(manage.locator("#event-state")).to_have_text("Bản nháp")
+    expect(manage.locator("#event-state .ic")).to_have_count(0)
+    expect(manage.locator("#add-expense")).to_be_visible()
+    manage.locator("#open-preview").click()
+    expect(manage.locator("#sharing-preview .friend-card")).to_be_visible()
+    expect(manage.locator("#sharing-confirm")).not_to_be_visible()
+    manage.locator("#sharing-cancel").click()
+    manage.locator("#share-event").click()
+    expect(manage.locator("#sharing-disclosure")).to_contain_text("đoán được mã sự kiện")
+    assert left.goto(shared).status == 404
+    manage.locator("#sharing-confirm").click()
+    expect(manage.locator("#metadata")).to_contain_text("Đang chia sẻ")
+    expect(manage.locator("#event-state")).to_have_class("event-badge ongoing")
+    assert manage.locator("#event-state").evaluate("node => getComputedStyle(node, '::before').width") == "7px"
+    expect(manage.locator("#add-expense")).to_be_visible()
+    assert manage.url == main_url
+    manage.locator("#share-event").click()
+    switch = manage.get_by_role("switch", name="Chia sẻ liên kết")
+    expect(switch).to_have_attribute("aria-checked", "true")
+    expect(manage.locator("#sharing-confirm")).not_to_be_visible()
+    manage.locator("#copy-link").click()
+    expect(manage.locator("#sharing-note")).to_have_text("Đã sao chép liên kết.")
+    assert manage.evaluate("navigator.clipboard.readText()") == shared
+    manage.locator("#sharing-cancel").click()
+    for viewer in (left, right):
+        assert viewer.goto(shared).status == 200
+        expect(viewer.locator(".friend-count")).to_have_text("1 người cần thanh toán")
+        row = viewer.locator(".friend-row.due summary")
+        row.focus()
+        row.press("Enter")
+        expect(viewer.locator(".friend-row.due .detail")).to_contain_text("600.000 ₫")
+        assert viewer.evaluate("document.documentElement.scrollWidth === innerWidth")
+    manage.locator("#edit-details").click()
+    assert manage.locator("#code").evaluate("input => input.readOnly")
+    manage.locator("#cancel").click()
+    manage.locator(".expense").click()
+    manage.locator("#amount").fill("640000")
+    manage.locator("#submit").click()
+    expect(manage.locator("#save-status")).to_have_text("Đã lưu")
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.due .detail")).to_contain_text("640.000 ₫")
+    manage.locator("#share-event").click()
+    switch.press("Space")
+    expect(switch).to_have_attribute("aria-checked", "false")
+    expect(manage.locator("#sharing-dialog")).to_be_visible()
+    expect(manage.locator("#copy-link")).to_be_disabled()
+    for viewer in (left, right):
+        expect(viewer.locator("#shared-notice")).to_have_text("Không tìm thấy sự kiện")
+        assert viewer.locator(".friend-row").count() == 0
+        assert viewer.reload().status == 404
+    expect(manage.locator("#metadata")).to_contain_text("Đã tắt chia sẻ")
+    manage.locator("#sharing-cancel").click()
+    manage.locator("#add-expense").click()
+    manage.locator("#label").fill("Kem")
+    manage.locator("#amount").fill("80000")
+    manage.locator("#submit").click()
+    expect(manage.locator("#total")).to_have_text("720.000 ₫")
+    manage.locator("#share-event").click()
+    expect(switch).to_have_attribute("aria-checked", "false")
+    expect(manage.locator("#sharing-disclosure")).to_contain_text("Liên kết cũ sẽ hoạt động trở lại")
+    switch.click()
+    expect(switch).to_have_attribute("aria-checked", "true")
+    expect(manage.locator("#copy-link")).to_be_enabled()
+    expect(manage.locator("#share-url")).to_have_value(shared)
+    expect(manage.locator("#metadata")).to_contain_text("Đang chia sẻ")
+    manage.locator("#sharing-cancel").click()
+    assert manage.url == main_url
+    assert manage.evaluate("document.documentElement.scrollWidth === innerWidth")
+    manage.set_viewport_size({"width": 1280, "height": 800})
+    assert manage.locator(".event-members").bounding_box()["x"] < manage.locator(".event-expenses").bounding_box()["x"]
+    for viewer in (left, right):
+        assert viewer.goto(shared).status == 200
+        expect(viewer.locator(".friend-row.due summary")).to_contain_text("360.000 ₫")
+    # A bill with expenses shared only by the host is complete.
+    saved = owner.request.get(events + "/" + event_id).json()
+    for expense in saved["bill"]["expenses"]:
+        saved = owner.request.post(changes, headers=auth, data={
+            "revision": saved["revision"], "kind": "editExpense", "id": expense["id"],
+            "label": expense["label"], "amount": expense["amount"],
+            "participantIds": [saved["bill"]["hostId"]]
+        }).json()
+    manage.reload()
+    expect(manage.locator("#event-state.complete .ic")).to_be_visible()
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-event-status.complete .ic")).to_be_visible()
+    for context in (owner, first, second):
+        context.close()
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel=args.channel)
     check_access(browser)
     context = browser.new_context(viewport={"width": 360, "height": 740}, ignore_https_errors=True)
     run(context.new_page())
+    check_sharing(browser)
     browser.close()
-print("Private events, API isolation, Vietnamese editor and concurrent save cases passed.")
+print("Private events, editor checks and two-viewer live sharing passed.")

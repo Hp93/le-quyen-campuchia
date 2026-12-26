@@ -38,6 +38,10 @@ public static class CampuchiaApp
 
         builder.Services.AddSingleton<Events>();
 
+        builder.Services.AddSingleton<ShareUpdates>();
+
+        builder.Services.TryAddSingleton<SettlementReader>();
+
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(HostAccess.Configure);
 
@@ -64,9 +68,30 @@ public static class CampuchiaApp
 
         app.MapPost("/auth/google", (HttpContext context, HostAccess access) => access.SignIn(context));
 
-        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js" })
+        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js" })
             app.MapGet("/" + asset, () => Results.File(Path.Combine(app.Environment.WebRootPath, asset),
                 asset.EndsWith(".css") ? "text/css" : "text/javascript"));
+
+        foreach (var asset in new[] { "brand.svg", "event-art.svg" })
+            app.MapGet("/" + asset, () => Results.File(Path.Combine(app.Environment.WebRootPath, asset), "image/svg+xml"));
+
+        app.MapGet("/s/{code}", (string code, Events store) => store.SharedId(code).HasValue
+            ? Results.File(Path.Combine(app.Environment.WebRootPath, "shared.html"), "text/html; charset=utf-8")
+            : Results.Content("""
+                <!doctype html>
+                <html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>Không tìm thấy sự kiện · Campuchia</title><link rel="stylesheet" href="/editor.css">
+                <main><section class="panel share-panel"><h1>Không tìm thấy sự kiện</h1>
+                <p>Kiểm tra liên kết hoặc liên hệ chủ nhóm.</p></section></main></html>
+                """, "text/html; charset=utf-8", statusCode: 404));
+
+        var shared = app.MapGroup("/api/shared/{code}");
+
+        shared.MapGet("", (string code, Events store) =>
+            store.Shared(code) is FriendView view ? Results.Ok(view) : Results.NotFound());
+
+        shared.MapGet("/updates", (HttpContext context, string code, Events store, ShareUpdates updates) =>
+            updates.Stream(context, store, code));
 
         var host = app.MapGroup("").RequireAuthorization();
 
@@ -103,11 +128,17 @@ public static class CampuchiaApp
         events.MapGet("/{id:long}", (long id, HttpContext context, Events store) =>
             store.Get(HostAccess.Account(context), id) is Draft draft ? Results.Ok(draft) : Results.NotFound());
 
+        events.MapGet("/{id:long}/preview", (long id, HttpContext context, Events store) =>
+            store.Preview(HostAccess.Account(context), id) is FriendView view ? Results.Ok(view) : Results.NotFound());
+
         events.MapPost("/", async (HttpContext context, Events store) =>
             store.Create(HostAccess.Account(context), await Body<CreateDraft>(context)));
 
         events.MapPost("/{id:long}/changes", async (long id, HttpContext context, Events store) =>
             store.Change(HostAccess.Account(context), id, await Body<DraftChange>(context)));
+
+        events.MapPost("/{id:long}/sharing", async (long id, HttpContext context, Events store) =>
+            store.Share(HostAccess.Account(context), id, await Body<SharingChange>(context)));
 
         // The original pure calculation API accepts only the caller's input and cannot access drafts.
         app.MapPost("/api/bills/calculate", async (HttpRequest request) =>
@@ -134,6 +165,15 @@ public static class CampuchiaApp
         context.Response.Headers.CacheControl = "no-cache, no-store";
 
         context.Response.Headers.Pragma = "no-cache";
+
+        if (context.Request.Path.StartsWithSegments("/s") || context.Request.Path.StartsWithSegments("/api/shared"))
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+
+            context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        }
 
         try
         {

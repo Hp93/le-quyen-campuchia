@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS Events (
     Revision INTEGER NOT NULL DEFAULT 1 CHECK (Revision >= 1),
     LastMemberNo INTEGER NOT NULL DEFAULT 0 CHECK (LastMemberNo BETWEEN 0 AND 46655),
     UpdatedAt TEXT NOT NULL,
+    ShareStatus TEXT NOT NULL DEFAULT 'draft' CHECK (ShareStatus IN ('draft', 'on', 'off')),
     UNIQUE (AccountId, CreateKey)
 ) STRICT;
 

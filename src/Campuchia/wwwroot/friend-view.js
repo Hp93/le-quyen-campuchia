@@ -1,0 +1,175 @@
+import { element, money, moneyLine } from "./breakdown.js";
+import { icon } from "./icons.js";
+
+export const displayDate = date => date.split("-").reverse().join("/");
+
+export function renderEventStatus(badge, status) {
+  badge.classList.remove("draft", "ongoing", "complete");
+  badge.classList.add(status);
+  badge.textContent = status === "draft" ? "Bản nháp" : status === "complete" ? "Đã hoàn tất" : "Đang diễn ra";
+  if (status === "complete") badge.prepend(icon("done"));
+}
+
+const updateTime = new Intl.DateTimeFormat("vi-VN", {
+  dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh"
+});
+export const displayUpdateTime = value => "Cập nhật lúc " + updateTime.format(new Date(value));
+
+const statuses = {
+  host: ["crown", "Chủ nhóm · Đã chi"],
+  host_refund: ["refund", "Chủ nhóm · Cần hoàn tiền"],
+  due: ["clock", "Cần thanh toán"],
+  paid: ["done", "Đã thanh toán"],
+  review: ["clock", "Đang kiểm tra · Vui lòng không chuyển thêm"],
+  refund_due: ["refund", "Người tạo nhóm cần hoàn lại"],
+  refunded: ["done", "Đã hoàn tiền"],
+  none: [null, "Không cần thanh toán"]
+};
+const pendingReasons = {
+  review: "Chờ kiểm tra giao dịch",
+  refund: "Chờ chủ nhóm hoàn tiền",
+  review_and_refund: "Chờ kiểm tra và hoàn tiền"
+};
+
+function memberBreakdown(member, hostDetail, showParticipants) {
+  const detail = element("div", undefined, "breakdown");
+  if (member.isHost && hostDetail.refundRecipients.length) {
+    detail.append(element("h3", "Cần hoàn tiền"));
+    for (const refund of hostDetail.refundRecipients) detail.append(moneyLine(refund.name, refund.amountVnd));
+  }
+  for (const expense of member.lines) {
+    const line = moneyLine(expense.label, expense.participationVnd);
+    line.classList.add("detail");
+    line.firstChild.append(element("small",
+      " · " + money(expense.amountVnd) + " / " + expense.selectedNames.length + " người", "expense-context"));
+    detail.append(line);
+  }
+  if (!member.lines.length) detail.append(element("p", "Chưa có khoản chi liên quan.", "hint"));
+  if (member.isHost) {
+    const participation = moneyLine("Phần tham gia", hostDetail.participationVnd);
+    participation.classList.add("breakdown-total");
+    detail.append(participation, moneyLine("Phần lẻ người tạo nhóm chịu", hostDetail.hostRemainderVnd));
+  }
+  const total = moneyLine("Tổng phần chia", member.shareVnd);
+  total.classList.add("breakdown-total");
+  detail.append(total);
+  if (!member.isHost) {
+    detail.append(moneyLine("Đã trả sau hoàn tiền", member.netRepaidVnd));
+    if (member.status === "review") {
+      const review = element("div", undefined, "line breakdown-balance");
+      review.append(element("span", "Trạng thái"), element("b", "Đang kiểm tra"));
+      detail.append(review);
+    } else if (member.refundDueVnd || member.dueVnd) {
+      const balance = member.refundDueVnd ? moneyLine("Cần hoàn lại", member.refundDueVnd)
+        : moneyLine("Cần thanh toán", member.dueVnd);
+      balance.classList.add("breakdown-balance");
+      detail.append(balance);
+    }
+  }
+  if (member.lines.length) {
+    const participants = element("details", undefined, "breakdown-participants");
+    participants.open = showParticipants;
+    const summary = element("summary", "Người cùng chia");
+    summary.prepend(icon("down"));
+    participants.append(summary);
+    for (const expense of member.lines) {
+      const names = element("p", undefined, "wrap");
+      names.append(element("strong", expense.label + " · "),
+        document.createTextNode(expense.selectedNames.join(", ")));
+      if (expense.hostRemainderVnd) {
+        names.append(element("small", " · Phần lẻ " + money(expense.hostRemainderVnd)));
+      }
+      participants.append(names);
+    }
+    detail.append(participants);
+  }
+  return detail;
+}
+
+function memberRow(member, hostDetail, owner, previous) {
+  const refunds = hostDetail.refundRecipients;
+  const status = member.isHost && refunds.length ? "host_refund" : member.status;
+  const amount = status === "host_refund" ? refunds.reduce((sum, row) => sum + row.amountVnd, 0)
+    : status === "refund_due" ? member.refundDueVnd : status === "due" ? member.dueVnd : member.shareVnd;
+  const [symbol, text] = statuses[status];
+  const row = element("div", undefined, "friend-row " + status);
+  const details = element("details");
+  details.dataset.member = member.code;
+  details.open = previous?.open ?? false;
+  const summary = element("summary");
+  const initials = [...member.name.trim().split(/\s+/).at(-1)][0].toLocaleUpperCase("vi");
+  const avatar = element("span", initials, "member-avatar avatar-" + (parseInt(member.code, 36) % 5));
+  avatar.setAttribute("aria-hidden", "true");
+  const label = element("span", undefined, "friend-member-name");
+  const name = member.name + (owner && member.isHost ? " (Bạn)" : "");
+  const title = element("span", name, owner && member.isHost ? "host-tag" : undefined);
+  if (owner) title.append(element("span", " · " + member.code, "member-code"));
+  const badge = element("small", undefined, "friend-status");
+  if (symbol) badge.append(icon(symbol));
+  badge.append(document.createTextNode(text));
+  label.append(title, badge);
+  summary.append(avatar, label, element("b", money(amount), "amount"), icon("down"));
+  details.append(summary);
+  row.append(details);
+  const editable = owner?.members.get(member.code);
+  if (editable && !member.isHost) {
+    const edit = element("button", undefined, "quiet edit-member");
+    edit.type = "button";
+    edit.setAttribute("aria-label", "Sửa thành viên " + member.name + " · " + member.code);
+    edit.append(icon("edit"));
+    edit.onclick = () => owner.editMember(editable);
+    row.append(edit);
+  }
+  function populate() {
+    if (!details.open || details.children.length > 1) return;
+    details.append(memberBreakdown(member, hostDetail, previous?.showParticipants ?? false));
+  }
+  details.addEventListener("toggle", populate);
+  populate();
+  return row;
+}
+
+export function memberRows(container, view, owner) {
+  const expanded = new Map([...container.querySelectorAll("details[data-member][open]")].map(row => [
+    row.dataset.member, { open: true, showParticipants: !!row.querySelector(".breakdown-participants[open]") }
+  ]));
+  return view.members.map(member => memberRow(member, view.hostDetail, owner, expanded.get(member.code)));
+}
+
+function metadata(value, symbol) {
+  const row = element("span", undefined, "icon-label");
+  row.append(icon(symbol), document.createTextNode(value));
+  return row;
+}
+
+export function renderFriend(container, view, heading = "h1") {
+  const active = document.activeElement;
+  const focused = container.contains(active) ? active.closest("details[data-member]")?.dataset.member : undefined;
+  const participantSummary = !!active.closest(".breakdown-participants");
+  const card = element("article", undefined, "friend-card");
+  const header = element("div", undefined, "friend-heading");
+  const art = element("img", undefined, "event-art");
+  art.src = "/event-art.svg";
+  art.alt = "";
+  const meta = element("div", undefined, "event-meta");
+  meta.append(metadata(displayDate(view.date), "calendar"), metadata(view.activeMemberCount + " thành viên", "users"));
+  const badge = element("p", undefined, "friend-event-status");
+  renderEventStatus(badge, view.status);
+  header.append(badge,
+    element(heading, view.title, "wrap"), meta, art);
+  const list = element("div", undefined, "friend-list");
+  const pending = !view.friendsToPay && view.pendingReason ? " · " + pendingReasons[view.pendingReason] : "";
+  const count = element("h2", undefined, "friend-count icon-label");
+  count.append(icon(view.status === "complete" ? "done" : "users"),
+    document.createTextNode(view.friendsToPay + " người cần thanh toán" + pending));
+  list.append(count, ...memberRows(container, view));
+  card.append(header, list);
+  const time = element("time", undefined, "hint icon-label");
+  time.append(icon("clock"), document.createTextNode(displayUpdateTime(view.updatedAt)));
+  time.dateTime = view.updatedAt;
+  container.replaceChildren(card, time);
+  if (focused) {
+    const row = container.querySelector('[data-member="' + focused + '"]');
+    row?.querySelector(participantSummary ? ".breakdown-participants summary" : "summary")?.focus({ preventScroll: true });
+  }
+}
