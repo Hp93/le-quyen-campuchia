@@ -20,11 +20,14 @@ public sealed record Draft(long Id, string Title, string Date, string Code, long
     string ShareStatus, string UpdatedAt)
 {
     public FriendView? View { get; init; }
+    public OwnerDue[] OpenDues { get; init; } = [];
 }
+
+public sealed record OwnerDue(string DueId, string MemberId, string MemberCode, long Amount, string Label);
 
 public sealed record SharingChange(string From, string To);
 
-public sealed class Events(Database database, ShareUpdates updates, SettlementReader settlements)
+public sealed partial class Events(Database database, ShareUpdates updates, SettlementReader settlements, JournalTime clock)
 {
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -90,7 +93,7 @@ public sealed class Events(Database database, ShareUpdates updates, SettlementRe
 
         var draft = Load(tx, account, id);
 
-        return draft is null ? null : draft with { View = View(tx, draft) };
+        return draft is null ? null : draft with { View = View(tx, draft), OpenDues = OpenDueSummaries(tx, id) };
     }
 
     public Draft Create(long account, CreateDraft input)
@@ -126,6 +129,8 @@ public sealed class Events(Database database, ShareUpdates updates, SettlementRe
 
         var draft = Load(tx, account, id)!;
 
+        RecordBillChanges(new Journal(tx, clock), id, null, draft.Bill);
+
         draft = draft with { View = View(tx, draft) };
 
         tx.Commit();
@@ -145,7 +150,9 @@ public sealed class Events(Database database, ShareUpdates updates, SettlementRe
             return Results.NotFound();
 
         if (draft.Revision != change.Revision)
-            return Results.Conflict(draft with { View = View(tx, draft) });
+            return Results.Conflict(draft with { View = View(tx, draft), OpenDues = OpenDueSummaries(tx, id) });
+
+        var journal = new Journal(tx, clock);
 
         switch (change.Kind)
         {
@@ -184,7 +191,13 @@ public sealed class Events(Database database, ShareUpdates updates, SettlementRe
         // Recalculate before commit so invalid totals or selections roll back the entire edit.
         var updated = Load(tx, account, id)!;
 
-        updated = updated with { View = View(tx, updated) };
+        var changedExpenses = RecordBillChanges(journal, id, draft.Bill, updated.Bill);
+
+        RefreshDues(tx, journal, updated, changedExpenses);
+
+        VerifyDues(tx, updated);
+
+        updated = updated with { View = View(tx, updated), OpenDues = OpenDueSummaries(tx, id) };
 
         tx.Commit();
 

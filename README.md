@@ -48,9 +48,11 @@ Both Google settings can come directly from the JSON file. ASP.NET Core gives en
 
 Choose **Sự kiện → Tạo sự kiện**. Campuchia uses your Google profile name for the host of each new draft. The local database is `src/Campuchia/App_Data/campuchia.db`. To use another directory, set the top-level `DataDirectory` property in `appsettings.json` to its absolute path and restart the app.
 
+See the [database schema reference](document/database-schema.md) for tables, relationships and payment retry behavior.
+
 ### Reset the development database
 
-The E03 upgrade adds sharing status automatically and keeps existing drafts private. To start over with an empty development database, stop the app and delete the old SQLite file. This clears local accounts, sessions and events.
+Development databases use the latest schema. After a schema change, point DataDirectory to a fresh directory or reset your local database. To reset it, stop the app and delete the old SQLite file. This clears local accounts, sessions, events, payments and journal history.
 
 ```powershell
 Remove-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db'

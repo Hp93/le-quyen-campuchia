@@ -1,6 +1,7 @@
 import { byId, element, money, moneyLine, renderExpenses } from "./breakdown.js";
 import { displayDate, displayUpdateTime, memberRows, renderEventStatus, renderFriend } from "./friend-view.js";
 import { icon } from "./icons.js";
+import { setupPayments } from "./payments.js";
 
 const dialog = byId("editor");
 const form = dialog.querySelector("form");
@@ -29,6 +30,14 @@ const messages = {
   label_required: "Nhập tên khoản chi.",
   label_length: "Tên khoản chi dài tối đa 60 ký tự.",
   invalid_amount: "Nhập số tiền nguyên dương, tối đa 12 chữ số (ví dụ 120.000).",
+  invalid_payment_amount: "Số tiền thanh toán không hợp lệ.",
+  invalid_payment_method: "Chọn phương thức thanh toán.",
+  invalid_payment_time: "Nhập thời gian thanh toán hợp lệ.",
+  invalid_payment_reference: "Chỉ dùng mã giao dịch cho chuyển khoản, tối đa 60 ký tự.",
+  payment_reason_required: "Cần nhập lý do xác nhận.",
+  payment_reason_length: "Lý do xác nhận dài tối đa 280 ký tự.",
+  reversal_reason_length: "Lý do hủy dài tối đa 180 ký tự.",
+  payment_total_limit: "Tổng tiền đã thu vượt giới hạn tính toán.",
   selection_required: "Chọn ít nhất một người để chia tiền.",
   body_limit: "Hóa đơn vượt quá giới hạn 256 KiB. Hãy rút gọn trước khi gửi lại.",
   total_limit: "Tổng chi vượt giới hạn tính toán.",
@@ -174,7 +183,9 @@ function showEvent(saved) {
   const roster = byId("roster");
   roster.replaceChildren(...memberRows(roster, view, {
     members: new Map(bill.members.map(member => [member.code, member])),
-    editMember: member => openEditor("member", member)
+    editMember: member => openEditor("member", member),
+    confirmPayment: openPayment,
+    openDues: saved.openDues ?? []
   }));
   byId("expense-count").textContent = bill.expenses.length;
   byId("total").textContent = money(result.totalVnd);
@@ -208,7 +219,9 @@ async function loadPage() {
 }
 
 const eventPath = "/api/host" + location.pathname;
+const openPayment = setupPayments({ request, eventPath, showEvent });
 const sharingDialog = byId("sharing-dialog");
+const friendPreviewDialog = byId("friend-preview-dialog");
 const shareDisclosure = "Ai biết hoặc đoán được mã sự kiện đều có thể xem tên, phần chia và trạng thái của mọi thành viên, cùng mã QR khi có.";
 let savingSharing = false;
 
@@ -218,10 +231,9 @@ async function openEvent() {
 
 function renderSharingStatus() {
   const sharing = accepted.shareStatus === "on";
+  byId("share-url").value = new URL("/s/" + accepted.code, location.origin).href;
   byId("sharing-switch").setAttribute("aria-checked", String(sharing));
   byId("sharing-state").textContent = sharing ? "Đang chia sẻ" : "Đã tắt chia sẻ";
-  byId("copy-link").disabled = !sharing;
-  byId("device-share").hidden = !sharing || !navigator.share;
   byId("sharing-note").textContent = "";
   byId("sharing-disclosure").textContent = accepted.shareStatus === "draft" ? shareDisclosure
     : sharing ? "Bạn bè sẽ không mở được liên kết khi chia sẻ đang tắt."
@@ -229,17 +241,22 @@ function renderSharingStatus() {
 }
 
 async function changeSharing(from, to) {
-  if (savingSharing) return false;
+  if (savingSharing) return;
   savingSharing = true;
   const errorText = byId("sharing-error");
   errorText.textContent = "";
   byId("sharing-switch").setAttribute("aria-disabled", "true");
-  byId("sharing-confirm").disabled = true;
   byId("sharing-cancel").disabled = true;
   try {
     const result = await request(eventPath + "/sharing", { from, to });
-    showEvent({ ...accepted, shareStatus: (result.conflict ?? result).shareStatus });
-    if (result.conflict) errorText.textContent = "Trạng thái chia sẻ đã thay đổi. Vui lòng kiểm tra lại.";
+    if (result.conflict) {
+      showEvent({ ...accepted, shareStatus: result.conflict.shareStatus });
+      await openEvent();
+      errorText.textContent = "Trạng thái chia sẻ đã thay đổi. Vui lòng kiểm tra lại.";
+    } else {
+      const code = result.path.split("/").at(-1);
+      showEvent({ ...accepted, code, shareStatus: result.shareStatus });
+    }
   } catch (error) {
     if (error.code) errorText.textContent = error.message;
     else {
@@ -252,43 +269,25 @@ async function changeSharing(from, to) {
   } finally {
     renderSharingStatus();
     byId("sharing-switch").removeAttribute("aria-disabled");
-    byId("sharing-confirm").disabled = false;
     byId("sharing-cancel").disabled = false;
     savingSharing = false;
   }
-  return accepted.shareStatus === to;
 }
 
-async function openSharing(click) {
+async function openSharingDialog(click) {
   const trigger = click.currentTarget;
   trigger.disabled = true;
   try {
     await openEvent();
-    const from = accepted.shareStatus;
-    const preview = byId("sharing-preview");
-    const previewOnly = trigger.id === "open-preview";
-    const view = from === "draft" || previewOnly ? accepted.view : null;
-    byId("sharing-disclosure").hidden = previewOnly;
-    byId("sharing-title").textContent = previewOnly ? "Xem như bạn bè"
-      : from === "draft" ? "Xuất bản sự kiện" : "Chia sẻ với bạn bè";
-    byId("sharing-error").textContent = "";
-    preview.replaceChildren();
-    if (view) renderFriend(preview, view, "h2");
-    byId("share-link").hidden = from === "draft" || previewOnly;
-    byId("share-url").value = new URL("/s/" + accepted.code, location.origin).href;
-    renderSharingStatus();
-    const confirm = byId("sharing-confirm");
-    confirm.hidden = previewOnly || from !== "draft";
-    byId("sharing-cancel").textContent = from !== "draft" && !previewOnly ? "Đóng" : "Quay lại";
-    sharingDialog.querySelector("form").onsubmit = async event => {
-      event.preventDefault();
-      if (!confirm.hidden && await changeSharing("draft", "on")) {
-        sharingDialog.close();
-        trigger.focus();
-      }
-    };
     trigger.disabled = false;
-    sharingDialog.showModal();
+    if (trigger.id === "open-preview") {
+      renderFriend(byId("friend-preview"), accepted.view, "h2");
+      friendPreviewDialog.showModal();
+    } else {
+      byId("sharing-error").textContent = "";
+      renderSharingStatus();
+      sharingDialog.showModal();
+    }
   } catch (error) {
     pageError(error);
   } finally {
@@ -427,7 +426,9 @@ function review(current, pending) {
       element("small", expense.participantIds.map(id => names.get(id)).join(", ")));
   }
   for (const member of current.result.members) box.append(moneyLine(names.get(member.id), member.costVnd));
-  box.append(moneyLine("Tổng chi", current.result.totalVnd), moneyLine("Còn phải thu", current.result.collectVnd));
+  const sum = key => current.view.members.reduce((total, member) => total + (member[key] ?? 0), 0);
+  box.append(moneyLine("Tổng chi", current.result.totalVnd), moneyLine("Đã thu", sum("netRepaidVnd")),
+    moneyLine("Còn phải thu", sum("dueVnd")), moneyLine("Cần hoàn lại", sum("refundDueVnd")));
   byId("cancel").textContent = "Bỏ thay đổi";
   draft.submitLabel = draft.kind === "removeMember" || draft.kind === "deleteExpense"
     ? byId("delete").textContent : "Lưu thay đổi";
@@ -536,9 +537,8 @@ byId("logout").onclick = async () => {
     location.replace("/sign-in");
   } catch (error) { pageError(error); }
 };
-byId("open-preview").onclick = openSharing;
-byId("share-event").onclick = openSharing;
-byId("sharing-cancel").onclick = () => sharingDialog.close();
+byId("open-preview").onclick = openSharingDialog;
+byId("share-event").onclick = openSharingDialog;
 byId("sharing-switch").onclick = () => {
   const from = accepted.shareStatus;
   changeSharing(from, from === "on" ? "off" : "on");
@@ -553,16 +553,9 @@ byId("copy-link").onclick = async () => {
     byId("sharing-note").textContent = "Chọn và sao chép liên kết ở trên.";
   }
 };
-byId("device-share").onclick = async () => {
-  try {
-    await navigator.share({ title: accepted.title, url: byId("share-url").value });
-  } catch (error) {
-    if (error.name !== "AbortError") byId("sharing-note").textContent = "Hãy dùng Sao chép liên kết để chia sẻ.";
-  }
-};
 for (const [id, name] of Object.entries({
   "events-link": "grid", logout: "logout", "share-event": "share", "edit-details": "edit", "open-preview": "eye",
-  "add-member": "plus", "add-expense": "plus", "copy-link": "copy", "device-share": "share"
+  "add-member": "plus", "add-expense": "plus", "copy-link": "copy"
 })) {
   byId(id).prepend(icon(name));
 }

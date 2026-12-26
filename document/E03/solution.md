@@ -8,20 +8,20 @@ The host publishes **Đi chơi** once. Its friend page is `/s/TAP1` for the life
 
 Use `Events.EventCode` for the public path. It is the unique four-character **Mã sự kiện** shown in the editor. Keep the internal numeric `EventId` for database joins and existing owner URLs such as `/events/42`. The public code is guessable. Before first publication or re-enabling sharing, tell the owner that anyone who knows or guesses the code can read the bill, including previous link holders.
 
-Add one column to the existing table. Three states distinguish an editable draft code from a permanently locked code whose sharing is off.
+The Events table uses one column to distinguish an editable draft code from a permanently locked code whose sharing is off.
 
 ```sql
-ALTER TABLE Events ADD COLUMN ShareStatus TEXT NOT NULL DEFAULT 'draft'
+ShareStatus TEXT NOT NULL DEFAULT 'draft'
     CHECK (ShareStatus IN ('draft', 'on', 'off'));
 ```
 
 | Stored state | Owner view | Event code | Public page and data |
 | --- | --- | --- | --- |
-| `draft` | Event page with **Xuất bản** in the share dialog | Editable | 404 |
+| `draft` | Event page with the sharing switch off and the draft URL ready to copy | Editable | 404 |
 | `on` | Same event page with the sharing switch on | Locked | 200 with the current bill |
 | `off` | Same event page with the sharing switch off | Locked | 404 |
 
-For fresh databases, include the column in `Schema.sql`. For existing E02 installations, check `PRAGMA table_info(Events)` inside the startup write transaction and run the ALTER only when missing. All existing events start private. Keep the existing unique index on the code. The public read uses the current event, members and expenses. E03 needs no publication snapshot, event version history, token or link table. E02 already checks a single edit counter in `Events.Change` to handle stale editor tabs and retries. Keep that existing write check internal to editing. Sharing and viewing require only the event code and sharing status. [Schema](../../src/Campuchia/Schema.sql) · [Database startup](../../src/Campuchia/Database.cs) · [Event store](../../src/Campuchia/Events.cs)
+Define the column directly in `Schema.sql`. The development database uses the latest schema. New events start private. Keep the existing unique index on the code. The public read uses the current event, members and expenses. E03 needs no publication snapshot, event version history, token or link table. E02 already checks a single edit counter in `Events.Change` to handle stale editor tabs and retries. Keep that existing write check internal to editing. Sharing and viewing require only the event code and sharing status. [Schema](../../src/Campuchia/Schema.sql) · [Database startup](../../src/Campuchia/Database.cs) · [Event store](../../src/Campuchia/Events.cs)
 
 ## Publish, switch sharing, and save edits
 
@@ -84,4 +84,4 @@ Keep one read-only friend renderer for signed-out visits and owner preview. Reus
 
 In **Sự kiện**, route every owner row to the same event page. The hero shows event information and settlement totals. **Thành viên** lists editable member rows with expandable breakdowns, and **Khoản chi** lists editable expenses and **Thêm khoản chi**. Each action opens a form on the event page. Keep those actions available in every sharing state. **Sửa thông tin** locks the code after publication. Use the same server projection for the owner rows and friend preview, with edit controls added only for the owner. In the share dialog, show **Ai biết hoặc đoán được mã sự kiện đều có thể xem tên, phần chia và trạng thái của mọi thành viên, cùng mã QR khi có.** Before turning sharing back on, also show **Liên kết cũ sẽ hoạt động trở lại.**
 
-Place the sharing switch above the URL. Activating it saves the new state immediately and keeps the dialog open. **Sao chép liên kết** copies the HTTPS public origin plus `/s/` and the locked code. **Chia sẻ qua thiết bị** passes that same URL to the native share sheet. If clipboard access is denied, offer selectable text. While sharing is off, disable copying and hide device sharing. [Existing editor and navigation](../../src/Campuchia/wwwroot/editor.js)
+Keep the friend preview under **Bạn bè**. In **Chia sẻ với bạn bè**, place the sharing switch above the read-only URL. Activating it saves the new state immediately and keeps the dialog open, including on first publication. The copy button works in every state. If clipboard access is denied, offer selectable text. [Existing editor and navigation](../../src/Campuchia/wwwroot/editor.js)

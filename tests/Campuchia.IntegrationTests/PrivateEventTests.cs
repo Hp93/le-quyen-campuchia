@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Campuchia.IntegrationTests;
 
-public class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
+public partial class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
 {
     private const string Events = "/api/host/events";
 
@@ -302,11 +302,11 @@ public class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
     #region Shared events
 
     [Fact]
-    public void UpgradesExistingDraftsAndRepeatsStartupWithoutResettingSharing()
+    public void RepeatsStartupOnCurrentSchemaWithoutResettingSharing()
     {
-        var directory = Directory.CreateTempSubdirectory("CampuchiaE02-");
+        var directory = Directory.CreateTempSubdirectory("CampuchiaSchema-");
 
-        Database? upgraded = null;
+        Database? reopened = null;
 
         try
         {
@@ -324,8 +324,7 @@ public class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
 
             using var reader = new StreamReader(schema);
 
-            command.CommandText = string.Join('\n', reader.ReadToEnd().Split('\n')
-                .Where(line => !line.TrimStart().StartsWith("ShareStatus TEXT", StringComparison.Ordinal)));
+            command.CommandText = reader.ReadToEnd();
 
             command.ExecuteNonQuery();
 
@@ -338,7 +337,7 @@ public class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
 
             command.ExecuteNonQuery();
 
-            upgraded = new Database(directory.FullName);
+            reopened = new Database(directory.FullName);
 
             command.CommandText = "SELECT Title || ':' || ShareStatus FROM Events WHERE EventId = 42";
 
@@ -360,9 +359,9 @@ public class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
         }
         finally
         {
-            if (upgraded is not null)
+            if (reopened is not null)
             {
-                using var connection = upgraded.Open();
+                using var connection = reopened.Open();
 
                 SqliteConnection.ClearPool(connection);
             }

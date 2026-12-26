@@ -7,14 +7,28 @@ public sealed record MemberSettlement(long NetRepaidVnd, bool HasPaymentHistory 
     bool UnderReview = false, bool Refunded = false);
 
 public sealed record SettlementFacts(IReadOnlyDictionary<string, MemberSettlement> Members,
-    bool HasUnassignedReview = false, string? UpdatedAt = null);
+    bool HasUnassignedReview = false, string? UpdatedAt = null, IReadOnlyDictionary<string, long>? OpenBalances = null);
 
 public class SettlementReader
 {
-    private static readonly SettlementFacts Empty = new(new Dictionary<string, MemberSettlement>());
+    public virtual SettlementFacts Read(SqliteTransaction transaction, long eventId)
+    {
+        var payments = transaction.Query("""
+            SELECT p.MemberId, SUM(p.Amount)
+            FROM PaymentEntries p
+            WHERE p.EventId = @p0 AND p.ReversesEntryId IS NULL
+              AND NOT EXISTS (SELECT 1 FROM PaymentEntries r WHERE r.ReversesEntryId = p.EntryId)
+            GROUP BY p.MemberId
+            """, row => (MemberId: row.GetInt64(0).ToString(), Amount: row.GetInt64(1)), eventId);
 
+        var open = transaction.Query("""
+            SELECT MemberId, SUM(Amount) FROM MemberDues
+            WHERE EventId = @p0 AND PaymentEntryId IS NULL AND SupersededAt IS NULL GROUP BY MemberId
+            """, row => (Id: row.GetInt64(0).ToString(), Amount: row.GetInt64(1)), eventId);
 
-    public virtual SettlementFacts Read(SqliteTransaction transaction, long eventId) => Empty;
+        return new SettlementFacts(payments.ToDictionary(p => p.MemberId, p => new MemberSettlement(p.Amount)),
+            OpenBalances: open.ToDictionary(row => row.Id, row => row.Amount));
+    }
 }
 
 public sealed record FriendLine(string Label, long AmountVnd, string[] SelectedNames,
@@ -59,9 +73,11 @@ public sealed record FriendView(string Title, string Date, int ActiveMemberCount
 
                 var net = fact?.NetRepaidVnd ?? 0;
 
-                var due = Math.Max(0, share - net);
+                var balance = facts.OpenBalances is null ? share - net : facts.OpenBalances.GetValueOrDefault(member.Id);
 
-                var refund = Math.Max(0, net - share);
+                var due = Math.Max(0, balance);
+
+                var refund = Math.Max(0, -balance);
 
                 var status = StatusFor(fact, due, refund);
 
