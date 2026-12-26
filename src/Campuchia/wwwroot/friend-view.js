@@ -122,7 +122,19 @@ function memberRow(member, hostDetail, owner, previous) {
   }
   function populate() {
     if (!details.open || details.children.length > 1) return;
-    details.append(memberBreakdown(member, hostDetail, previous?.showParticipants ?? false));
+    const breakdown = memberBreakdown(member, hostDetail, previous?.showParticipants ?? false);
+    const openDues = owner?.openDues.filter(line => line.memberCode === member.code) ?? [];
+    if (openDues.length) {
+      breakdown.append(element("h3", "Các khoản chưa quyết toán"),
+        ...openDues.map(line => moneyLine(line.label, line.amount)));
+    }
+    if (editable && member.status === "due" && owner.confirmPayment) {
+      const confirm = element("button", "Xác nhận đã thanh toán", "outline confirm-payment");
+      confirm.type = "button";
+      confirm.onclick = () => owner.confirmPayment(editable, member, confirm);
+      breakdown.append(confirm);
+    }
+    details.append(breakdown);
   }
   details.addEventListener("toggle", populate);
   populate();

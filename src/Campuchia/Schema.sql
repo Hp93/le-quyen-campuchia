@@ -58,3 +58,106 @@ CREATE TABLE IF NOT EXISTS ExpenseMembers (
     PRIMARY KEY (ExpenseId, MemberId)
 ) STRICT;
 
+CREATE UNIQUE INDEX IF NOT EXISTS MembersByEventAndId ON Members(EventId, MemberId);
+
+CREATE TABLE IF NOT EXISTS PaymentEntries (
+    EntryId INTEGER PRIMARY KEY AUTOINCREMENT CHECK (EntryId > 0),
+    EventId INTEGER NOT NULL REFERENCES Events(EventId),
+    MemberId INTEGER NOT NULL,
+    ActorAccountId INTEGER NOT NULL REFERENCES Accounts(AccountId),
+    ActionId TEXT NOT NULL UNIQUE CHECK (length(ActionId) = 36),
+    Amount INTEGER NOT NULL CHECK (Amount BETWEEN 1 AND 9007199254740991),
+    Method TEXT NOT NULL CHECK (Method IN ('cash', 'verified_bank')),
+    PaidAt TEXT NOT NULL,
+    Reference TEXT CHECK (Reference IS NULL OR (Method = 'verified_bank' AND length(Reference) BETWEEN 1 AND 60)),
+    Reason TEXT NOT NULL CHECK (
+        length(trim(Reason)) BETWEEN 1 AND CASE WHEN ReversesEntryId IS NULL THEN 280 ELSE 180 END
+    ),
+    RecordedAt TEXT NOT NULL,
+    ReversesEntryId INTEGER UNIQUE CHECK (ReversesEntryId < EntryId),
+    UNIQUE (EventId, MemberId, EntryId),
+    FOREIGN KEY (EventId, MemberId) REFERENCES Members(EventId, MemberId),
+    FOREIGN KEY (EventId, MemberId, ReversesEntryId) REFERENCES PaymentEntries(EventId, MemberId, EntryId)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS PaymentEntriesByEvent ON PaymentEntries(EventId, EntryId DESC);
+
+
+CREATE TABLE IF NOT EXISTS MemberDues (
+    DueId INTEGER PRIMARY KEY AUTOINCREMENT CHECK (DueId > 0),
+    EventId INTEGER NOT NULL REFERENCES Events(EventId),
+    MemberId INTEGER NOT NULL,
+    ExpenseId INTEGER NOT NULL CHECK (ExpenseId > 0),
+    Amount INTEGER NOT NULL CHECK (Amount <> 0 AND Amount BETWEEN -9007199254740991 AND 9007199254740991),
+    CreatedAt TEXT NOT NULL,
+    SupersededAt TEXT,
+    PaymentEntryId INTEGER,
+    CHECK (SupersededAt IS NULL OR PaymentEntryId IS NULL),
+    FOREIGN KEY (EventId, MemberId) REFERENCES Members(EventId, MemberId),
+    FOREIGN KEY (EventId, MemberId, PaymentEntryId) REFERENCES PaymentEntries(EventId, MemberId, EntryId)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS OpenDueByExpense ON MemberDues(EventId, MemberId, ExpenseId)
+WHERE SupersededAt IS NULL AND PaymentEntryId IS NULL;
+
+CREATE INDEX IF NOT EXISTS DuesByPayment ON MemberDues(EventId, MemberId, PaymentEntryId);
+CREATE INDEX IF NOT EXISTS DuesByReceipt ON MemberDues(PaymentEntryId);
+
+CREATE TABLE IF NOT EXISTS ExpenseJournal (
+    JournalId INTEGER PRIMARY KEY CHECK (JournalId > 0),
+    ActionId TEXT NOT NULL CHECK (length(ActionId) = 36),
+    JournalDateTime TEXT NOT NULL,
+    JournalActionType TEXT NOT NULL CHECK (JournalActionType IN ('Add', 'Update', 'Delete')),
+    ExpenseId INTEGER NOT NULL,
+    EventId INTEGER,
+    Label TEXT,
+    Amount REAL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ExpenseJournalByAction ON ExpenseJournal(ActionId, JournalId);
+CREATE INDEX IF NOT EXISTS ExpenseJournalBySource ON ExpenseJournal(ExpenseId, JournalId);
+
+CREATE TABLE IF NOT EXISTS ExpenseMemberJournal (
+    JournalId INTEGER PRIMARY KEY CHECK (JournalId > 0),
+    ActionId TEXT NOT NULL CHECK (length(ActionId) = 36),
+    JournalDateTime TEXT NOT NULL,
+    JournalActionType TEXT NOT NULL CHECK (JournalActionType IN ('Add', 'Update', 'Delete')),
+    ExpenseId INTEGER NOT NULL,
+    MemberId INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ExpenseMemberJournalByAction ON ExpenseMemberJournal(ActionId, JournalId);
+CREATE INDEX IF NOT EXISTS ExpenseMemberJournalBySource ON ExpenseMemberJournal(ExpenseId, MemberId, JournalId);
+
+CREATE TABLE IF NOT EXISTS MemberJournal (
+    JournalId INTEGER PRIMARY KEY CHECK (JournalId > 0),
+    ActionId TEXT NOT NULL CHECK (length(ActionId) = 36),
+    JournalDateTime TEXT NOT NULL,
+    JournalActionType TEXT NOT NULL CHECK (JournalActionType IN ('Add', 'Update', 'Delete')),
+    MemberId INTEGER NOT NULL,
+    EventId INTEGER,
+    MemberNo INTEGER,
+    DisplayName TEXT,
+    Archived INTEGER
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS MemberJournalByAction ON MemberJournal(ActionId, JournalId);
+CREATE INDEX IF NOT EXISTS MemberJournalBySource ON MemberJournal(MemberId, JournalId);
+
+CREATE TABLE IF NOT EXISTS MemberDuesJournal (
+    JournalId INTEGER PRIMARY KEY CHECK (JournalId > 0),
+    ActionId TEXT NOT NULL CHECK (length(ActionId) = 36),
+    JournalDateTime TEXT NOT NULL,
+    JournalActionType TEXT NOT NULL CHECK (JournalActionType IN ('Add', 'Update', 'Delete')),
+    DueId INTEGER NOT NULL,
+    EventId INTEGER,
+    MemberId INTEGER,
+    ExpenseId INTEGER,
+    Amount INTEGER,
+    CreatedAt TEXT,
+    SupersededAt TEXT,
+    PaymentEntryId INTEGER
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS MemberDuesJournalByAction ON MemberDuesJournal(ActionId, JournalId);
+CREATE INDEX IF NOT EXISTS MemberDuesJournalBySource ON MemberDuesJournal(DueId, JournalId);

@@ -67,6 +67,7 @@
     </div>
     <div class="event-footer">
       <time id="event-updated" class="hint icon-label"></time>
+      <button id="open-payment-history" type="button" class="quiet">Lịch sử hoạt động</button>
       <p id="save-status" role="status"></p>
     </div>
   </main>
@@ -119,33 +120,70 @@
       </footer>
     </form>
   </dialog>
-  <dialog id="sharing-dialog" aria-labelledby="sharing-title">
-    <form>
-      <h2 id="sharing-title"></h2>
-      <div id="sharing-preview"></div>
-      <div id="share-link" hidden>
-        <div class="sharing-setting">
-          <div>
-            <p id="sharing-label">Chia sẻ liên kết</p>
-            <p id="sharing-state" class="hint" role="status"></p>
+  <dialog id="payment-history" aria-labelledby="payment-history-title">
+    <form method="dialog">
+      <h2 id="payment-history-title">Lịch sử hoạt động</h2>
+      <div id="payment-history-entries"></div>
+      <p id="payment-history-message" role="status" class="hint" tabindex="-1"></p>
+      <footer><button autofocus>Đóng</button></footer>
+    </form>
+  </dialog>
+  <dialog id="payment-dialog" aria-labelledby="payment-title">
+    <form novalidate>
+      <h2 id="payment-title"></h2>
+      <div id="payment-summary" class="preview wrap"></div>
+      <p id="payment-note" class="hint"></p>
+      <fieldset id="payment-fields">
+        <div id="payment-details">
+          <label for="payment-method">Phương thức</label>
+          <select id="payment-method" aria-describedby="payment-error">
+            <option value="cash">Tiền mặt</option>
+            <option value="verified_bank">Chuyển khoản đã xác minh</option>
+          </select>
+          <div id="payment-reference-field" hidden>
+            <label for="payment-reference">Mã giao dịch (nếu có)</label>
+            <input id="payment-reference" maxlength="60" autocomplete="off" aria-describedby="payment-error">
           </div>
-          <button type="button" id="sharing-switch" class="sharing-switch" role="switch"
-            aria-labelledby="sharing-label" aria-checked="false"></button>
+          <label for="payment-time">Thời gian (giờ Việt Nam)</label>
+          <input id="payment-time" type="datetime-local" required aria-describedby="payment-error">
         </div>
-        <label for="share-url">Liên kết sự kiện</label>
-        <input id="share-url" readonly>
-        <div class="share-actions">
-          <button type="button" class="outline icon-label" id="copy-link">Sao chép liên kết</button>
-          <button type="button" class="outline icon-label" id="device-share" hidden>Chia sẻ qua thiết bị</button>
-        </div>
-        <p id="sharing-note" role="status"></p>
-      </div>
-      <p id="sharing-disclosure" class="warning wrap"></p>
-      <p id="sharing-error" class="error" role="alert"></p>
+        <label for="payment-reason">Lý do riêng tư</label>
+        <textarea id="payment-reason" required rows="3" aria-describedby="payment-error"></textarea>
+      </fieldset>
+      <p id="payment-error" class="error" role="alert" tabindex="-1"></p>
       <footer>
-        <button type="button" id="sharing-cancel">Quay lại</button>
-        <button type="submit" class="primary" id="sharing-confirm">Xuất bản</button>
+        <button id="payment-cancel" type="button">Hủy</button>
+        <button id="payment-submit" type="submit" class="primary">Xác nhận</button>
       </footer>
+    </form>
+  </dialog>
+  <dialog id="friend-preview-dialog" aria-labelledby="friend-preview-title">
+    <form method="dialog">
+      <h2 id="friend-preview-title">Xem như bạn bè</h2>
+      <div id="friend-preview"></div>
+      <footer><button>Đóng</button></footer>
+    </form>
+  </dialog>
+  <dialog id="sharing-dialog" aria-labelledby="sharing-title">
+    <form method="dialog">
+      <h2 id="sharing-title">Chia sẻ với bạn bè</h2>
+      <div class="sharing-setting">
+        <div>
+          <p id="sharing-label">Chia sẻ liên kết</p>
+          <p id="sharing-state" class="hint" role="status"></p>
+        </div>
+        <button type="button" id="sharing-switch" class="sharing-switch" role="switch"
+          aria-labelledby="sharing-label" aria-describedby="sharing-disclosure" aria-checked="false"></button>
+      </div>
+      <p id="sharing-disclosure" class="hint wrap"></p>
+      <label for="share-url">Liên kết sự kiện</label>
+      <div class="share-url-row">
+        <input id="share-url" type="url" readonly>
+        <button type="button" class="outline icon-label" id="copy-link" aria-label="Sao chép liên kết">Sao chép</button>
+      </div>
+      <p id="sharing-note" class="hint" role="status"></p>
+      <p id="sharing-error" class="error" role="alert"></p>
+      <footer><button id="sharing-cancel">Đóng</button></footer>
     </form>
   </dialog>
 </body>

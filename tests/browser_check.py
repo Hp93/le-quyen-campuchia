@@ -369,10 +369,6 @@ def check_sharing(browser):
     saved = owner.request.post(changes, headers=auth, data={
         "revision": saved["revision"], "kind": "addMember", "name": "Lan Nguyễn có tên rất dài"
     }).json()
-    owner.request.post(changes, headers=auth, data={
-        "revision": saved["revision"], "kind": "addExpense", "label": "Ăn trưa",
-        "amount": 600000, "participantIds": [m["id"] for m in saved["bill"]["members"]]
-    }).json()
     manage = owner.new_page()
     left, right = first.new_page(), second.new_page()
     shared = base + "/s/LIV3"
@@ -381,27 +377,50 @@ def check_sharing(browser):
     expect(manage.locator("#event-state")).to_have_text("Bản nháp")
     expect(manage.locator("#event-state .ic")).to_have_count(0)
     expect(manage.locator("#add-expense")).to_be_visible()
+    share = manage.get_by_role("dialog", name="Chia sẻ với bạn bè")
+    switch = share.get_by_role("switch", name="Chia sẻ liên kết")
+    url = share.get_by_role("textbox", name="Liên kết sự kiện")
+    copy = share.get_by_role("button", name="Sao chép liên kết")
+    close = share.get_by_role("button", name="Đóng")
+    manage.locator("#share-event").click()
+    expect(share).to_be_visible()
+    expect(url).to_have_value(shared)
+    expect(url).not_to_be_editable()
+    expect(switch).to_have_attribute("aria-checked", "false")
+    copy.click()
+    assert manage.evaluate("navigator.clipboard.readText()") == shared
+    switch.click()
+    expect(manage.locator("#sharing-error")).to_have_text("Thêm ít nhất một khoản chi để xuất bản.")
+    expect(switch).to_have_attribute("aria-checked", "false")
+    assert left.goto(shared).status == 404
+    close.click()
+    response = owner.request.post(changes, headers=auth, data={
+        "revision": saved["revision"], "kind": "addExpense", "label": "Ăn trưa",
+        "amount": 600000, "participantIds": [m["id"] for m in saved["bill"]["members"]]
+    })
+    assert response.ok
     manage.locator("#open-preview").click()
-    expect(manage.locator("#sharing-preview .friend-card")).to_be_visible()
-    expect(manage.locator("#sharing-confirm")).not_to_be_visible()
-    manage.locator("#sharing-cancel").click()
+    preview = manage.get_by_role("dialog", name="Xem như bạn bè")
+    expect(preview.locator(".friend-card")).to_be_visible()
+    preview.get_by_role("button", name="Đóng").click()
     manage.locator("#share-event").click()
     expect(manage.locator("#sharing-disclosure")).to_contain_text("đoán được mã sự kiện")
     assert left.goto(shared).status == 404
-    manage.locator("#sharing-confirm").click()
+    switch.press("Space")
+    expect(switch).to_have_attribute("aria-checked", "true")
+    expect(share).to_be_visible()
+    expect(url).to_have_value(shared)
+    assert share.get_by_role("button").count() == 2
+    assert not share.get_by_text("Xuất bản", exact=True).count()
     expect(manage.locator("#metadata")).to_contain_text("Đang chia sẻ")
     expect(manage.locator("#event-state")).to_have_class("event-badge ongoing")
     assert manage.locator("#event-state").evaluate("node => getComputedStyle(node, '::before').width") == "7px"
     expect(manage.locator("#add-expense")).to_be_visible()
     assert manage.url == main_url
-    manage.locator("#share-event").click()
-    switch = manage.get_by_role("switch", name="Chia sẻ liên kết")
-    expect(switch).to_have_attribute("aria-checked", "true")
-    expect(manage.locator("#sharing-confirm")).not_to_be_visible()
-    manage.locator("#copy-link").click()
+    copy.click()
     expect(manage.locator("#sharing-note")).to_have_text("Đã sao chép liên kết.")
     assert manage.evaluate("navigator.clipboard.readText()") == shared
-    manage.locator("#sharing-cancel").click()
+    close.click()
     for viewer in (left, right):
         assert viewer.goto(shared).status == 200
         expect(viewer.locator(".friend-count")).to_have_text("1 người cần thanh toán")
@@ -422,14 +441,17 @@ def check_sharing(browser):
     manage.locator("#share-event").click()
     switch.press("Space")
     expect(switch).to_have_attribute("aria-checked", "false")
-    expect(manage.locator("#sharing-dialog")).to_be_visible()
-    expect(manage.locator("#copy-link")).to_be_disabled()
+    expect(share).to_be_visible()
+    expect(url).to_have_value(shared)
+    copy.click()
+    expect(manage.locator("#sharing-note")).to_have_text("Đã sao chép liên kết.")
+    assert manage.evaluate("navigator.clipboard.readText()") == shared
     for viewer in (left, right):
         expect(viewer.locator("#shared-notice")).to_have_text("Không tìm thấy sự kiện")
         assert viewer.locator(".friend-row").count() == 0
         assert viewer.reload().status == 404
     expect(manage.locator("#metadata")).to_contain_text("Đã tắt chia sẻ")
-    manage.locator("#sharing-cancel").click()
+    close.click()
     manage.locator("#add-expense").click()
     manage.locator("#label").fill("Kem")
     manage.locator("#amount").fill("80000")
@@ -440,17 +462,47 @@ def check_sharing(browser):
     expect(manage.locator("#sharing-disclosure")).to_contain_text("Liên kết cũ sẽ hoạt động trở lại")
     switch.click()
     expect(switch).to_have_attribute("aria-checked", "true")
-    expect(manage.locator("#copy-link")).to_be_enabled()
-    expect(manage.locator("#share-url")).to_have_value(shared)
+    expect(share).to_be_visible()
+    expect(url).to_have_value(shared)
     expect(manage.locator("#metadata")).to_contain_text("Đang chia sẻ")
-    manage.locator("#sharing-cancel").click()
+    close.click()
     assert manage.url == main_url
     assert manage.evaluate("document.documentElement.scrollWidth === innerWidth")
-    manage.set_viewport_size({"width": 1280, "height": 800})
-    assert manage.locator(".event-members").bounding_box()["x"] < manage.locator(".event-expenses").bounding_box()["x"]
     for viewer in (left, right):
         assert viewer.goto(shared).status == 200
         expect(viewer.locator(".friend-row.due summary")).to_contain_text("360.000 ₫")
+    manage.locator("#roster .friend-row.due summary").press("Enter")
+    manage.get_by_role("button", name="Xác nhận đã thanh toán").click()
+    expect(manage.locator("#payment-summary")).to_contain_text("360.000 ₫")
+    manage.locator("#payment-submit").click()
+    expect(manage.locator("#payment-error")).to_have_text("Cần nhập lý do xác nhận.")
+    expect(manage.locator("#payment-reason")).to_be_focused()
+    manage.locator("#payment-method").select_option("verified_bank")
+    manage.locator("#payment-time").fill("2026-12-24T19:30")
+    manage.locator("#payment-reference").fill("001845")
+    manage.locator("#payment-reason").fill("Đã đối chiếu sao kê")
+    manage.locator("#payment-submit").click()
+    expect(manage.locator("#save-status")).to_have_text("Đã ghi nhận thanh toán.")
+    expect(manage.locator("#collect")).to_have_text("0 ₫")
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.paid")).to_contain_text("Đã thanh toán")
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đã hoàn tất")
+        assert viewer.get_by_text("001845").count() == 0
+    manage.locator("#open-payment-history").click()
+    expect(manage.locator("#payment-history-entries")).to_contain_text("001845")
+    manage.get_by_text("Chi tiết khoản đã thanh toán", exact=True).click()
+    expect(manage.locator("#payment-history-entries details")).to_contain_text("Ăn trưa")
+    expect(manage.locator("#payment-history-entries details")).to_contain_text("640.000 ₫")
+    manage.locator("#payment-history").get_by_role("button", name="Hủy ghi nhận").click()
+    manage.locator("#payment-reason").fill("Chọn nhầm khoản")
+    manage.locator("#payment-submit").click()
+    expect(manage.locator("#payment-history-entries")).to_contain_text("Đã hủy ghi nhận")
+    manage.locator("#payment-history").get_by_role("button", name="Đóng").click()
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.due summary")).to_contain_text("360.000 ₫")
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
+    manage.set_viewport_size({"width": 1280, "height": 800})
+    assert manage.locator(".event-members").bounding_box()["x"] < manage.locator(".event-expenses").bounding_box()["x"]
     # A bill with expenses shared only by the host is complete.
     saved = owner.request.get(events + "/" + event_id).json()
     for expense in saved["bill"]["expenses"]:
@@ -474,4 +526,4 @@ with sync_playwright() as pw:
     run(context.new_page())
     check_sharing(browser)
     browser.close()
-print("Private events, editor checks and two-viewer live sharing passed.")
+print("Private events, editor checks, manual payments and two-viewer live sharing passed.")

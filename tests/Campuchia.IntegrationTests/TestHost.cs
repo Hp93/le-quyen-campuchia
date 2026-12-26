@@ -17,6 +17,7 @@ public sealed class TestHost : IAsyncLifetime
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("CampuchiaTests-");
     private readonly X509Certificate2 certificate = CreateCertificate();
     private readonly TestSettlementReader settlements = new();
+    private readonly JournalClock journalClock = new();
     private WebApplication app = null!;
 
     public string? AllowedEmail
@@ -80,6 +81,17 @@ public sealed class TestHost : IAsyncLifetime
 
     internal void SetSettlement(long eventId, SettlementFacts facts) => settlements.ByEvent[eventId] = facts;
 
+    internal void SetJournalTimes(params DateTimeOffset[] times) => journalClock.Set(times);
+
+    internal async Task Restart()
+    {
+        await app.StopAsync();
+
+        await app.DisposeAsync();
+
+        await Start(0);
+    }
+
 
     private async Task Start(int port)
     {
@@ -100,6 +112,8 @@ public sealed class TestHost : IAsyncLifetime
         builder.Services.AddSingleton<GoogleLogin, TestLogin>();
 
         builder.Services.AddSingleton<SettlementReader>(settlements);
+
+        builder.Services.AddSingleton(new JournalTime(journalClock));
 
         app = CampuchiaApp.Build(builder);
 
@@ -144,6 +158,23 @@ public sealed class TestHost : IAsyncLifetime
         // A second admitted identity exercises isolation between different event owners.
         public override bool Allows(string email) => base.Allows(email) || email == "fixture-b@gmail.com";
     }
+
+    private sealed class JournalClock : TimeProvider
+    {
+        private readonly ConcurrentQueue<DateTimeOffset> times = new();
+
+
+        public override DateTimeOffset GetUtcNow() => times.TryDequeue(out var value) ? value : DateTimeOffset.UtcNow;
+
+        public void Set(DateTimeOffset[] values)
+        {
+            times.Clear();
+
+            foreach (var value in values)
+                times.Enqueue(value);
+        }
+    }
+
 
     private sealed class TestSettlementReader : SettlementReader
     {

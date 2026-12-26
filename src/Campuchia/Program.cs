@@ -36,6 +36,8 @@ public static class CampuchiaApp
 
         builder.Services.AddSingleton<HostAccess>();
 
+        builder.Services.TryAddSingleton(new JournalTime(TimeProvider.System));
+
         builder.Services.AddSingleton<Events>();
 
         builder.Services.AddSingleton<ShareUpdates>();
@@ -68,7 +70,7 @@ public static class CampuchiaApp
 
         app.MapPost("/auth/google", (HttpContext context, HostAccess access) => access.SignIn(context));
 
-        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js" })
+        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js", "payments.js" })
             app.MapGet("/" + asset, () => Results.File(Path.Combine(app.Environment.WebRootPath, asset),
                 asset.EndsWith(".css") ? "text/css" : "text/javascript"));
 
@@ -140,6 +142,15 @@ public static class CampuchiaApp
         events.MapPost("/{id:long}/sharing", async (long id, HttpContext context, Events store) =>
             store.Share(HostAccess.Account(context), id, await Body<SharingChange>(context)));
 
+        events.MapGet("/{id:long}/payments", (long id, HttpContext context, Events store) =>
+            store.PaymentHistory(HostAccess.Account(context), id));
+
+        events.MapPost("/{id:long}/payments", async (long id, HttpContext context, Events store) =>
+            store.ConfirmPayment(HostAccess.Account(context), id, await Body<ConfirmPayment>(context)));
+
+        events.MapPost("/{id:long}/payments/reverse", async (long id, HttpContext context, Events store) =>
+            store.ReversePayment(HostAccess.Account(context), id, await Body<ReversePayment>(context)));
+
         // The original pure calculation API accepts only the caller's input and cannot access drafts.
         app.MapPost("/api/bills/calculate", async (HttpRequest request) =>
             Calculator.Calculate(await Body<Bill>(request.HttpContext)));
@@ -190,7 +201,8 @@ public static class CampuchiaApp
         {
             var path = error.Path?.StartsWith("$.") == true ? error.Path[2..] : error.Path ?? "$";
 
-            await Error(context, path, path.EndsWith("amountVnd") || path == "amount" ? "invalid_amount" : "invalid_json");
+            await Error(context, path, path is "amount" or "expectedDueVnd" || path.EndsWith("amountVnd")
+                ? "invalid_amount" : "invalid_json");
         }
         catch (BadHttpRequestException error)
         {

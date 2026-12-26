@@ -28,14 +28,6 @@ public sealed class Database
 
         tx.Execute(reader.ReadToEnd());
 
-        var eventColumns = tx.Query("PRAGMA table_info(Events)", row => row.GetString(1));
-
-        if (!eventColumns.Contains("ShareStatus"))
-            tx.Execute("""
-                ALTER TABLE Events ADD COLUMN ShareStatus TEXT NOT NULL DEFAULT 'draft'
-                CHECK (ShareStatus IN ('draft', 'on', 'off'))
-                """);
-
         tx.Commit();
     }
 

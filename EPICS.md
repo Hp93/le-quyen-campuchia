@@ -33,17 +33,17 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 ## E03 · Publish a read-only friend page
 
-**Deliver** a preview, a visibility warning and one permanent friend link derived from the event code. First publication locks the code and turns sharing on. The owner can turn that link off and back on, copy it or share it through the device. Every saved edit is immediately available at the same URL and refreshes open friend pages. Show the event name, date, member count, number still to pay, overall status, last update and expandable rows. Keep host tools and private records out of shared responses.
+**Deliver** a preview, a visibility warning and one permanent friend link derived from the event code. The sharing dialog shows a read-only, copyable URL and a switch. The first switch-on publishes the event and locks the code. Every saved edit is immediately available at the same URL and refreshes open friend pages. Show the event name, date, member count, number still to pay, overall status, last update and expandable rows. Keep host tools and private records out of shared responses.
 
 **Test** with a saved event and a sample payment for Lan. On two signed-out phones, see four members, two still to pay and **Đang diễn ra**. The host row is gray, Lan green and Minh and An amber with **Cần thanh toán**. Reject guest writes. Save a bill edit and verify both viewers see it. Turn sharing off and check for HTTP 404. Turn it back on and open the same bookmark on both phones. [Solution](document/E03/solution.md) · [Acceptance criteria](document/E03/acceptance.md)
 
 ## E04 · Record payments manually
 
-**Deliver** host confirmation of full cash or verified bank payments with method, time, required private reason and an auditable reversal. Update the host totals and friend rows. Show **Đã hoàn tất** only when no payment, refund or review remains.
+**Deliver** owner-only confirmation of a friend's full amount due on any saved event, including a private draft. Record cash or a verified bank transfer, payment time and an optional bank reference. Keep a private history with a required reason for each confirmation and reversal. Apply each submission once and refresh host totals and open friend pages. Keep drafts private and labelled **Bản nháp**. A published event shows **Đã hoàn tất** only when no payment, refund or review remains.
 
-**Test** on the published example. Reject an empty reason. Confirm Lan’s 310,000 twice with the same submission. Record one receipt, show **✓ Đã thanh toán** and leave 460,000 to collect. Settle everyone, then reverse Lan’s receipt. Only Lan reopens. Guests never see the reason.
+**Test** on the published example. Reject an empty reason. Confirm Lan’s 310,000 twice with the same submission. Record one receipt, show **✓ Đã thanh toán** and leave 460,000 to collect. Settle everyone, then reverse Lan’s receipt. Only Lan reopens. Guests never see the reason or bank evidence. Repeat with sharing off and on a draft without enabling public access. [Solution](document/E04/solution.md) · [Acceptance criteria](document/E04/acceptance.md)
 
-**Release checkpoint** — E01–E04 support a complete manual workflow. Friends pay outside the app. Published edits use current saved data. Hide QR actions until the bank workflow is ready.
+**Release checkpoint** — E01–E04 support manual collection. Friends pay outside the app. Keep edits available after payment. Show any refund due as pending until E05 adds correction previews and refund recording. Hide QR actions until the bank workflow is ready.
 
 ## E05 · Correct published bills and record refunds
 
@@ -90,9 +90,9 @@ Numbers refer to section 8 of the spec. Repeated numbers identify checks that sp
 | E01 | 02 (calculation), 03–05, 21–22 |
 | E02 | 01, 02 (reload), 23, 28–29, 33 |
 | E03 | 06, 18, 20, 26, 28–29 |
-| E04 | 15, 19, 26 |
+| E04 | 15 (manual), 17 (manual race), 18–20, 23, 26, 29 |
 | E05 | 11–13, 17, 19, 27 |
 | E06 | 30–32 |
-| E07 | 06–07, 11–12, 18, 20, 28, 30, 32–33 |
+| E07 | 06–07, 11–12, 15 (QR removal), 18, 20, 28, 30, 32–33 |
 | E08 | 08, 15–17, 34 |
 | E09 | 09–10, 14, 24–25, 34 |

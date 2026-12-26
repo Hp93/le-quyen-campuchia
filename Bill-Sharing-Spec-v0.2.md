@@ -1,6 +1,6 @@
 # Campuchia · Shared bills for events
 
-**Product specification · Version 0.2 · Revision 4 · 25 December 2026**
+**Product specification · Version 0.2 · Revision 5 · 26 December 2026**
 
 **Release 1** · Mobile-friendly website · Vietnamese interface · VND
 
@@ -76,8 +76,8 @@ The first example creates a **new debt after a completed payment**. For a reques
 
 ### Publish and revise
 
-- Preview the same summary friends will see. Before turning sharing on, explain that anyone who knows or guesses the event code can see the group breakdown and open other people's available payment codes. Offer **Sao chép liên kết** and the device share sheet.
-- Publishing locks the event code and turns on its permanent link, for example `/s/TAP1`. The owner can turn sharing off at any time. The link returns HTTP 404 while off. Turning it back on restores the exact same URL for everyone who had it.
+- Preview the same summary friends will see from **Bạn bè**. Show a read-only, copyable URL and the current sharing switch in **Chia sẻ với bạn bè**. Before turning sharing on, explain what anyone who knows or guesses the event code can see, including other people's available payment codes.
+- The first switch-on publishes the event and locks its permanent link, for example `/s/TAP1`. Changing the switch keeps the dialog open. The link returns HTTP 404 while sharing is off. Turning sharing back on restores access at the same URL for everyone who had it.
 - A successful save to a published or settled event immediately changes the bill served to viewers. Open friend pages refresh automatically. Show the time of the last saved bill or balance change. For corrections involving payments, preview old and proposed balances, reopened rows and potential refunds before saving.
 - Preserve stable participant identities and prior receipts. If removing someone who has paid, keep their history and any refund obligation. Renaming a person must never move their payments to a different person.
 - Display **Còn phải thu** and **Cần hoàn lại** separately. Show unresolved bank receipts privately. Do not claim the event is fully settled while refunds or known payment disputes remain.
@@ -138,7 +138,8 @@ A review blocks collection for the affected person even after an edit. Preserve 
 - When a paid friend's share rises, issue a fresh, fixed request for the difference. If an unpaid friend's balance changes, replace their existing request with one for the entire new amount due. Leave unaffected requests alone.
 - When the share drops below what the friend has paid, show the excess publicly. The host returns it outside the website and chooses **Ghi nhận hoàn tiền**. Confirm the name, full refund amount, date and method. Require a reason and retain the original receipt. Never initiate a transfer from the website.
 - Recalculate from all confirmed events each time. For example, after paying 310,000 and receiving a refund of 30,000, Lan has repaid 280,000 net. A subsequent share of 300,000 requires a new QR for 20,000. If the refund was still pending, the host would owe Lan 10,000 instead.
-- **Manual payment.** Only the host can choose **Xác nhận đã thanh toán** for the full current amount. Select cash or verified bank transfer and enter a reason. Include the payment time and bank transaction reference when available. Record who confirmed it, remove the QR and show the same checkmark. Never expose the private reason or bank evidence.
+- **Manual payment.** Only the host can choose **Xác nhận đã thanh toán** for a friend's full current amount due. Allow this on any saved event, including private drafts and events with sharing off. Recording a payment leaves sharing unchanged. The owner still sees **Bản nháp** on a draft, with current totals and payment progress. Select cash or verified bank transfer, enter a private reason and confirm the payment time. Include the bank transaction reference when available. Record who confirmed it, remove any available QR and show the same checkmark. Never expose the private reason or bank evidence to friends.
+- **Mistaken entry.** From private history, the host can reverse a manual receipt with a required private reason. Retain the original and record who reversed it and when. Apply each confirmation or reversal once, including after a retry. Recalculate against the latest bill. A reversal corrects a recording mistake. Use the refund workflow for money actually returned.
 - If SePay later delivers the bank transfer that the host already verified, attach evidence to the existing receipt if uniquely identifiable. Otherwise ask the host to review. Never credit a second payment silently. Correct a mistaken entry through an audited reversal, then recompute.
 
 ## 6. TPBank, VietQR and SePay
