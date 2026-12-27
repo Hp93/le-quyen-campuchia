@@ -60,6 +60,94 @@ Rename-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db' -NewName 'campuch
 
 If you configured `DataDirectory`, use the database file in that directory. In Docker, use a fresh data volume. Restart the app to create the database from the current schema.
 
+## Test SePay webhooks locally
+
+Campuchia uses SePay Test mode and the CLI to deliver signed sandbox transactions to localhost. No deployment, public URL or real transfer is needed. See the [E06 design](document/E06/solution.md).
+
+### One-time setup
+
+1. Install the [official SePay CLI](https://developer.sepay.vn/en/agents/cli/cai-dat) if needed. On Windows with Node.js and npm, run `npm install -g sepay-cli`. Open a new PowerShell window, check `sepay --version`, then run `sepay login` and approve the browser sign-in. Sandbox work needs no production permissions. Use `sepay auth status` to check the selected profile.
+2. In [my.sepay.vn](https://my.sepay.vn), turn on **Test mode** for the same company. Create or select a personal TPBank sandbox account. In Test mode, create an **API Access** token.
+3. Create or select an active Test mode webhook for incoming transfers on that account. Select **Nhận qua SePay CLI**, JSON and HMAC-SHA256. Use a dedicated diagnostic webhook with payment-code filters off. Save the sandbox recipient, API token and separate signing secret under **Tài khoản → Tài khoản nhận tiền → Thử nghiệm**. Keep secrets out of commands, logs and Git. [SePay webhook setup](https://developer.sepay.vn/en/tien-ich-khac/test-mode/tao-webhook)
+4. Copy the listener command SePay shows after saving the webhook. It looks like this, with your own GUID in place of `<webhook-xid>`.
+
+   ```powershell
+   sepay webhook listen --webhook <webhook-xid> --forward localhost:3000
+   ```
+
+The GUID after `--webhook` is the **webhook ID (xid)** assigned by SePay. Keep it when editing the command. If you recreate the webhook, copy its new ID. Simulation uses a separate **bank account xid** for the account selected on that webhook. Find both in the ID columns of these lists.
+
+```powershell
+sepay webhook list --env sandbox
+sepay bank-account list --env sandbox
+```
+
+### Forward a signed test notification
+
+**Terminal 1** · Run Campuchia with the [development launch profile](src/Campuchia/Properties/launchSettings.json) after [trusting the HTTPS certificate](#build-and-run-locally).
+
+```powershell
+dotnet run --project src/Campuchia/Campuchia.csproj --launch-profile Campuchia
+```
+
+**Terminal 2** · In the copied command, keep your webhook GUID, replace `localhost:3000` with the full HTTPS endpoint below and select the sandbox explicitly. Replace all angle-bracket placeholders before running.
+
+```powershell
+sepay webhook listen --webhook <webhook-xid> --forward https://localhost:56241/api/webhooks/sepay/test --env sandbox
+```
+
+Wait for the [listener](https://developer.sepay.vn/en/agents/cli/webhook-listen) to report the HTTPS target. A bare `localhost:56241` defaults to HTTP, but 56241 serves HTTPS. Keep one listener running. Stop it with **Ctrl+C** when done. The forwarding address belongs in the CLI only.
+
+**Terminal 3** · In Campuchia run **Kiểm tra tài khoản**, then **Kiểm tra SePay**. While delivery is pending, substitute the sandbox bank account xid and the current 12-character code from **Sao chép mã thử**.
+
+```powershell
+sepay sandbox simulate payment_in --bank-account <bank-account-xid> --amount 1000 --override "content=<current-probe-code>" --env sandbox
+```
+
+Use `--override` to set the complete transfer memo. Campuchia checks the signed memo against the current probe even when SePay leaves `code` blank. The `--code` option pre-fills the result and accepts only ten characters. Expect HTTP 200 in the listener and **Đã nhận và xác thực** for the current attempt in Campuchia. An unrelated notification can also receive 200. No bill should change. If nothing arrives, check the company, webhook ID, selected account and webhook filters. For 401, check the Test webhook signing secret and system clock. Retry with a fresh probe code.
+
+SePay can also extract `code` from the memo. In my.sepay.vn, open **Cấu hình Công ty → Cấu hình chung → Cấu trúc mã thanh toán**. Enable **Nhận diện mã thanh toán** and create an active template with prefix `CPC`, minimum and maximum suffix length 9, and character type **Số và chữ**. This is optional for the E06 diagnostic. [SePay payment code settings](https://developer.sepay.vn/en/sepay-webhooks/cau-hinh-ma-thanh-toan)
+
+**Kiểm tra tài khoản** reads the account list using the Test mode API token and compares the saved recipient. Use the number and beneficiary name displayed for the personal TPBank account in Test mode, including leading zeros and the spelling SePay provides. **Nhận thông báo thử** verifies a signed callback and can succeed independently of account lookup. [Test mode bank accounts](https://developer.sepay.vn/en/tien-ich-khac/test-mode/tai-khoan-ngan-hang) · [Test mode API Access](https://developer.sepay.vn/en/tien-ich-khac/test-mode/api-access)
+
+### Automated testing strategy
+
+The default test suite runs offline with simulated API responses and locally signed webhook fixtures. To run the SePay sandbox test, complete the one-time setup and trust the development HTTPS certificate. Use an authorized CLI profile for the sandbox company. Stop any manual listener for the test webhook before running.
+
+Provide these variables to the test process. Supply values through your local secret manager or CI secret settings.
+
+| Variable | Value |
+| --- | --- |
+| `CAMP_SP_SANDBOX_WEBHOOK_XID` | GUID from the sandbox listener command |
+| `CAMP_SP_SANDBOX_ACCOUNT_XID` | Sandbox bank account GUID |
+| `CAMP_SP_SANDBOX_ACCOUNT_NUMBER` | Exact sandbox account number, including leading zeros |
+| `CAMP_SP_SANDBOX_BENEFICIARY` | Beneficiary name shown in SePay Test mode |
+| `CAMP_SP_SANDBOX_API_TOKEN` | Test mode API token |
+| `CAMP_SP_SANDBOX_WEBHOOK_SECRET` | The selected webhook's Test mode HMAC secret |
+
+```powershell
+$env:CAMP_SP_SANDBOX_RUN = '1'
+try {
+    dotnet test tests/Campuchia.IntegrationTests --filter FullyQualifiedName~SePaySandboxTests
+} finally {
+    Remove-Item Env:CAMP_SP_SANDBOX_RUN
+}
+```
+
+The test starts a fresh HTTPS host and CLI listener, simulates one transfer and asserts that the current attempt is verified without creating an event or payment. The initial CLI sign-in and reauthorization if access is revoked require a person. Verify direct HTTPS delivery separately after deployment. [Sandbox test acceptance criteria](document/E06/acceptance.md#automated-sandbox-test) · [SePay CLI authentication](https://developer.sepay.vn/en/agents/cli/xac-thuc)
+
+### Configure a deployed receiving endpoint
+
+Set `SePay__PublicOrigin` to the app's public HTTPS origin. If a reverse proxy terminates TLS, set `SePay__TrustedProxy` to its IP address and configure the proxy to set `X-Forwarded-Proto`. Use the resulting settings URL for a dedicated diagnostic webhook.
+
+For deployed credential storage, set `SePay__KeyDirectory` to a persistent, access-restricted directory separate from SQLite, `SePay__KeyCertificate` to the path of a mounted PKCS#12 certificate and `SePay__KeyCertificatePassword` through deployment secrets. Keep the certificate, keys and database outside the container image. Preserve old certificates when rotating keys and configure their paths under `SePay:PreviousKeyCertificates`. On Windows in Development the app can protect local keys with DPAPI.
+
+### Troubleshoot account verification
+
+Look in the Campuchia server console or the deployment's application logs. For Docker, use `docker logs <container>`. Filter for `Campuchia.SePay` and `Campuchia.Receiving`. The entries show the environment, an internal reason, and a trace ID. Account-list HTTP errors include the provider status and page. Completed checks include the check name, result and attempt ID. Use the trace ID to connect those entries.
+
+The logs omit provider response bodies, exception messages, account numbers, beneficiary names, API tokens and webhook secrets. If a provider response has an unexpected format, use a sanitized account-list response for diagnosis. Preserve JSON types, field names, enum values and pagination, and replace private values before sharing.
+
 ## Run the checks
 
 Run both xUnit projects from the repository root, or open **Test → Test Explorer** in Visual Studio and choose **Run All**.

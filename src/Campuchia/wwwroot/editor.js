@@ -2,6 +2,7 @@ import { byId, element, money, moneyLine, renderExpenses } from "./breakdown.js"
 import { displayDate, displayUpdateTime, memberRows, renderEventStatus, renderFriend } from "./friend-view.js";
 import { icon } from "./icons.js";
 import { setupPayments } from "./payments.js";
+import { setupReceiving } from "./receiving.js";
 
 const dialog = byId("editor");
 const form = dialog.querySelector("form");
@@ -114,6 +115,7 @@ async function request(path, body, headers) {
   if (response.status === 404) throw new Error("Không tìm thấy sự kiện.");
   if (response.status >= 500) {
     const error = (await response.json().catch(() => null))?.errors?.[0];
+    if (error?.code === "key_unavailable") throw Object.assign(new Error("Không thể mở khóa đã lưu. Kiểm tra cấu hình bảo vệ khóa hoặc nhập khóa mới."), error);
     if (error?.code === "refund_storage_rejected")
       throw Object.assign(new Error(messages[error.code]), error);
     throw new Error("Không thể hoàn tất yêu cầu trên máy chủ.");
@@ -227,6 +229,7 @@ async function loadPage() {
 
 const eventPath = "/api/host" + location.pathname;
 const openPayment = setupPayments({ request, eventPath, showEvent });
+setupReceiving(request);
 const sharingDialog = byId("sharing-dialog");
 const friendPreviewDialog = byId("friend-preview-dialog");
 const shareDisclosure = "Ai biết hoặc đoán được mã sự kiện đều có thể xem tên, phần chia và trạng thái của mọi thành viên, cùng mã QR khi có.";

@@ -563,11 +563,60 @@ def check_sharing(browser):
         context.close()
 
 
+def check_receiving(browser):
+    context = browser.new_context(viewport={"width": 360, "height": 740}, ignore_https_errors=True)
+    login(context, "fixture-b")
+    page = context.new_page()
+    page.goto(base)
+    loc = page.locator
+    expect(loc("#create")).to_be_visible()
+    loc("#receiving-open").click()
+    expect(loc("#receiving-summary")).to_be_visible()
+    loc("#receiving-edit").click()
+    loc("#receiving-recipient-form [name=beneficiary]").fill("NGUYỄN VĂN AN")
+    loc("#receiving-recipient-form [name=accountNumber]").fill("0012345678")
+    loc("#receiving-recipient-form button[type=submit], #receiving-recipient-form button.primary").click()
+    expect(loc("#receiving-number")).to_have_text("•••• 5678")
+    loc("#receiving-reveal").click()
+    expect(loc("#receiving-number")).to_have_text("0012345678")
+    page.keyboard.press("Escape")
+    expect(loc("#receiving-open")).to_be_focused()
+    loc("#receiving-open").click()
+    expect(loc("#receiving-number")).to_have_text("•••• 5678")
+    loc("#receiving-config").click()
+    loc("#receiving-sepay-form [name=apiToken]").fill("sandbox-fixture-token")
+    loc("#receiving-sepay-form select").select_option("live")
+    expect(loc("#receiving-sepay-form [name=apiToken]")).to_have_value("")
+    loc("#receiving-sepay-form .primary").click()
+    expect(loc("#receiving-mode")).to_have_text("Chính thức")
+    expect(loc("#receiving-number")).to_have_text("Chưa cấu hình")
+    snapshot = context.request.get(base + "/api/host/receiving").json()
+    snapshot.update({
+        "environment": "test", "beneficiary": "NGUYỄN THỊ MINH ANH", "lastFour": "5678",
+        "recipient": {"state": "failed", "reason": "name_mismatch"},
+        "api": {"state": "failed", "reason": "api_forbidden"},
+        "webhook": {"state": "passed", "finishedAt": "2026-12-24T11:45:00Z"}
+    })
+    loc("#receiving-close").click()
+    page.route(base + "/api/host/receiving", lambda route: route.fulfill(json=snapshot))
+    loc("#receiving-open").click()
+    expect(loc("#receiving-recipient-result .receiving-detail")).to_contain_text("Số tài khoản đã khớp.")
+    expect(loc("#receiving-api-result .receiving-status")).to_have_text("Cần xử lý")
+    expect(loc("#receiving-webhook-result .receiving-status")).to_have_text("Đã nhận và xác thực")
+    expect(loc("#receiving-webhook-result .receiving-detail")).to_be_hidden()
+    expect(loc("#receiving-ready")).to_have_text("Chưa xác minh đầy đủ")
+    for width in (360, 1280):
+        page.set_viewport_size({"width": width, "height": 740})
+        assert loc("#receiving").evaluate("(dialog) => dialog.scrollWidth <= dialog.clientWidth")
+    context.close()
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel=args.channel)
     check_access(browser)
     context = browser.new_context(viewport={"width": 360, "height": 740}, ignore_https_errors=True)
     run(context.new_page())
     check_sharing(browser)
+    check_receiving(browser)
     browser.close()
-print("Private events, editor checks, manual payments and two-viewer live sharing passed.")
+print("Private events, editor checks, manual payments, live sharing and receiving settings passed.")

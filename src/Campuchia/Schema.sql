@@ -15,6 +15,56 @@ CREATE TABLE IF NOT EXISTS HostSessions (
     ExpiresAt TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS ReceivingSettings (
+    AccountId INTEGER PRIMARY KEY REFERENCES Accounts(AccountId),
+    Environment TEXT NOT NULL CHECK (Environment IN ('test','live')),
+    Revision INTEGER NOT NULL CHECK (Revision > 0),
+    DestinationVersion INTEGER NOT NULL CHECK (DestinationVersion >= 0),
+    UpdatedAt TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS ReceivingProfiles (
+    AccountId INTEGER NOT NULL REFERENCES Accounts(AccountId),
+    Environment TEXT NOT NULL CHECK (Environment IN ('test','live')),
+    Beneficiary TEXT,
+    AccountNumber TEXT CHECK (length(AccountNumber) BETWEEN 6 AND 20 AND AccountNumber NOT GLOB '*[^0-9]*'),
+    ApiToken BLOB,
+    WebhookSecret BLOB,
+    CHECK ((Beneficiary IS NULL) = (AccountNumber IS NULL)),
+    PRIMARY KEY (AccountId, Environment)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS ReceivingChecks (
+    AccountId INTEGER NOT NULL,
+    Environment TEXT NOT NULL,
+    Kind TEXT NOT NULL CHECK (Kind IN ('recipient','api','webhook')),
+    Revision INTEGER NOT NULL,
+    AttemptId TEXT NOT NULL,
+    State TEXT NOT NULL CHECK (State IN ('pending','awaiting_confirmation','passed','failed','expired')),
+    Reason TEXT,
+    Evidence TEXT,
+    ConfirmedBy INTEGER REFERENCES Accounts(AccountId),
+    Target TEXT,
+    StartedAt INTEGER NOT NULL,
+    Deadline INTEGER NOT NULL,
+    FinishedAt INTEGER,
+    PRIMARY KEY (AccountId, Environment, Kind),
+    FOREIGN KEY (AccountId, Environment) REFERENCES ReceivingProfiles(AccountId, Environment)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS WebhookProbes (
+    AttemptId TEXT PRIMARY KEY,
+    Code TEXT NOT NULL UNIQUE,
+    AccountId INTEGER NOT NULL,
+    Environment TEXT NOT NULL,
+    Revision INTEGER NOT NULL,
+    Deadline INTEGER NOT NULL,
+    SePayId INTEGER,
+    ReceivedAt INTEGER,
+    UNIQUE (Environment, SePayId),
+    FOREIGN KEY (AccountId, Environment) REFERENCES ReceivingProfiles(AccountId, Environment)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS Events (
     EventId INTEGER PRIMARY KEY AUTOINCREMENT,
     AccountId INTEGER NOT NULL REFERENCES Accounts(AccountId),

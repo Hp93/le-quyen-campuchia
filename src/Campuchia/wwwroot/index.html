@@ -12,6 +12,7 @@
   <header><nav>
     <a class="brand" href="/"><img src="/brand.svg" alt="">Campuchia</a>
     <a href="/" id="events-link" class="icon-label">Sự kiện</a>
+    <button id="receiving-open" type="button" class="quiet">Tài khoản</button>
     <button id="logout" class="quiet icon-label">Đăng xuất</button>
   </nav></header>
   <p id="page-error" role="alert" hidden class="warning"></p>
@@ -187,6 +188,93 @@
       <p id="sharing-error" class="error" role="alert"></p>
       <footer><button id="sharing-cancel">Đóng</button></footer>
     </form>
+  </dialog>
+  <dialog id="receiving" aria-labelledby="receiving-title">
+    <div class="receiving-content">
+      <div class="receiving-heading">
+        <h2 id="receiving-title">Tài khoản nhận tiền</h2>
+        <button type="button" id="receiving-close" class="quiet">Đóng</button>
+      </div>
+      <p id="receiving-error" role="alert" class="error"></p>
+      <p id="receiving-loading" role="status" class="hint" hidden>Đang tải cấu hình…</p>
+      <div id="receiving-summary" hidden>
+        <div class="receiving-overview">
+          <span id="receiving-mode" class="receiving-mode"></span>
+          <p id="receiving-ready" role="status"></p>
+        </div>
+        <section class="receiving-card" aria-labelledby="receiving-bank-title">
+          <div class="receiving-heading">
+            <h3 id="receiving-bank-title">Tài khoản TPBank</h3>
+            <button type="button" id="receiving-edit" class="quiet">Chỉnh sửa</button>
+          </div>
+          <p id="receiving-holder"></p>
+          <div class="receiving-account">
+            <p id="receiving-number"></p>
+            <button type="button" id="receiving-reveal" class="quiet" aria-controls="receiving-number" aria-pressed="false">Hiện số</button>
+          </div>
+          <div id="receiving-recipient-result" class="receiving-result" role="status">
+            <div class="receiving-result-row"><strong>Đối chiếu tài khoản</strong><span class="receiving-status"></span></div>
+            <p class="receiving-detail" hidden></p>
+          </div>
+          <div class="receiving-actions">
+            <button type="button" id="receiving-test-recipient" class="outline">Kiểm tra tài khoản</button>
+            <button type="button" id="receiving-confirm" class="primary" hidden>Xác nhận đã đối chiếu</button>
+            <button type="button" id="receiving-sample" class="quiet" aria-expanded="false" aria-controls="receiving-qr" hidden>Xem QR mẫu</button>
+          </div>
+          <img id="receiving-qr" alt="QR mẫu · Không chuyển tiền" hidden>
+        </section>
+        <section class="receiving-card" aria-labelledby="receiving-sepay-title">
+          <div class="receiving-heading">
+            <h3 id="receiving-sepay-title">SePay</h3>
+            <button type="button" id="receiving-config" class="quiet">Cấu hình</button>
+          </div>
+          <div class="receiving-results">
+            <div id="receiving-api-result" class="receiving-result" role="status">
+              <div class="receiving-result-row"><strong>Đọc tài khoản qua API</strong><span class="receiving-status"></span></div>
+              <p class="receiving-detail" hidden></p>
+            </div>
+            <div id="receiving-webhook-result" class="receiving-result" role="status">
+              <div class="receiving-result-row"><strong>Nhận thông báo thử</strong><span class="receiving-status"></span></div>
+              <p class="receiving-detail" hidden></p>
+            </div>
+          </div>
+          <div id="receiving-probe" class="receiving-probe" hidden>
+            <p id="receiving-instructions"></p>
+            <div class="receiving-copy-row">
+              <input id="receiving-code" aria-label="Mã thử" readonly>
+              <button type="button" id="receiving-copy-code" class="outline">Sao chép mã</button>
+            </div>
+            <p id="receiving-countdown" class="hint"></p>
+          </div>
+          <button type="button" id="receiving-test-sepay" class="primary">Kiểm tra SePay</button>
+        </section>
+      </div>
+      <form id="receiving-recipient-form" hidden autocomplete="off">
+        <h3>Tài khoản ngân hàng</h3>
+        <label>Tên chủ tài khoản <input name="beneficiary" required></label>
+        <label>Số tài khoản <input name="accountNumber" inputmode="numeric" pattern="[0-9]{6,20}" maxlength="20"></label>
+        <p class="hint">Thay đổi thông tin nhận tiền cần kiểm tra lại.</p>
+        <footer><button type="button" class="outline" data-receiving-back>Quay lại</button><button class="primary">Lưu tài khoản</button></footer>
+      </form>
+      <form id="receiving-sepay-form" hidden autocomplete="off">
+        <h3>Cấu hình SePay</h3>
+        <label>Môi trường <select name="environment"><option value="test">Thử nghiệm</option><option value="live">Chính thức</option></select></label>
+        <label>API Token · SePay API v2 <input name="apiToken" type="password" autocomplete="new-password" maxlength="4096"></label>
+        <label>Khóa bí mật webhook · HMAC-SHA256 <input name="webhookSecret" type="password" autocomplete="new-password" maxlength="4096"></label>
+        <label for="receiving-target">Địa chỉ HTTPS</label>
+        <div class="receiving-copy-row">
+          <input id="receiving-target" readonly>
+          <button type="button" id="receiving-copy-target" class="outline">Sao chép</button>
+        </div>
+        <p id="receiving-delivery-mode" class="hint"></p>
+        <details>
+          <summary>Thiết lập thông báo trên SePay</summary>
+          <p class="hint">Trong <a href="https://my.sepay.vn">SePay</a>, chọn tài khoản TPBank, tiền vào, JSON và HMAC-SHA256. Tắt bộ lọc mã thanh toán trên webhook thử.</p>
+        </details>
+        <p class="hint">Đổi môi trường sẽ yêu cầu kiểm tra lại.</p>
+        <footer><button type="button" class="outline" data-receiving-back>Quay lại</button><button class="primary">Lưu cấu hình</button></footer>
+      </form>
+    </div>
   </dialog>
 </body>
 </html>

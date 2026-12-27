@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Campuchia;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -44,6 +45,21 @@ public static class CampuchiaApp
 
         builder.Services.TryAddSingleton<SettlementReader>();
 
+        builder.Services.TryAddSingleton(TimeProvider.System);
+
+        builder.Services.AddSingleton<ReceivingKeys>();
+
+        builder.Services.AddScoped<Receiving>();
+
+        builder.Services.ConfigureHttpClientDefaults(client =>
+        {
+            if (client.Name == nameof(SePay))
+                client.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        });
+
+        builder.Services.AddHttpClient<SePay>()
+            .RemoveAllLoggers();
+
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(HostAccess.Configure);
 
@@ -58,6 +74,19 @@ public static class CampuchiaApp
 
         var app = builder.Build();
 
+        if (System.Net.IPAddress.TryParse(builder.Configuration["SePay:TrustedProxy"], out var proxy))
+        {
+            var forwarding = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto };
+
+            forwarding.KnownIPNetworks.Clear();
+
+            forwarding.KnownProxies.Clear();
+
+            forwarding.KnownProxies.Add(proxy);
+
+            app.UseForwardedHeaders(forwarding);
+        }
+
         app.Use(HandleRequest);
 
         app.UseAuthentication();
@@ -70,7 +99,7 @@ public static class CampuchiaApp
 
         app.MapPost("/auth/google", (HttpContext context, HostAccess access) => access.SignIn(context));
 
-        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js", "payments.js" })
+        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js", "payments.js", "receiving.js" })
             app.MapGet("/" + asset, () => Results.File(Path.Combine(app.Environment.WebRootPath, asset),
                 asset.EndsWith(".css") ? "text/css" : "text/javascript"));
 
@@ -120,6 +149,41 @@ public static class CampuchiaApp
             new { token = csrf.GetAndStoreTokens(context).RequestToken });
 
         host.MapPost("/api/host/sign-out", (HttpContext context, HostAccess access) => access.SignOut(context));
+
+        var receiving = host.MapGroup("/api/host/receiving");
+
+        receiving.MapGet("", (HttpContext context, Receiving store) => store.Get(HostAccess.Account(context)));
+
+        receiving.MapPost("/recipient", async (HttpContext context, Receiving store) =>
+        {
+            var edit = await Body<RecipientEdit>(context);
+
+            return store.Save(HostAccess.Account(context), new(edit.Revision, edit.Environment), edit, null);
+        });
+
+        receiving.MapPost("/sepay", async (HttpContext context, Receiving store) =>
+        {
+            var edit = await Body<CredentialEdit>(context);
+
+            return store.Save(HostAccess.Account(context), new(edit.Revision, edit.Environment), null, edit);
+        });
+
+        receiving.MapPost("/reveal", async (HttpContext context, Receiving store) =>
+            store.Reveal(HostAccess.Account(context), await Body<ReceivingRequest>(context)));
+
+        receiving.MapPost("/sample", async (HttpContext context, Receiving store) =>
+            store.Sample(HostAccess.Account(context), await Body<ReceivingRequest>(context)));
+
+        receiving.MapPost("/checks/recipient", async (HttpContext context, Receiving store) =>
+            await store.Run(HostAccess.Account(context), await Body<ReceivingRequest>(context), false, context.RequestAborted));
+
+        receiving.MapPost("/checks/recipient/confirm", async (HttpContext context, Receiving store) =>
+            store.Confirm(HostAccess.Account(context), await Body<RecipientConfirmation>(context)));
+
+        receiving.MapPost("/checks/sepay", async (HttpContext context, Receiving store) =>
+            await store.Run(HostAccess.Account(context), await Body<ReceivingRequest>(context), true, context.RequestAborted));
+
+        app.MapPost("/api/webhooks/sepay/{environment}", ReceivingWebhook.Receive);
 
         var events = host.MapGroup("/api/host/events");
 
@@ -208,6 +272,10 @@ public static class CampuchiaApp
         {
             var path = error.Path?.StartsWith("$.") == true ? error.Path[2..] : error.Path ?? "$";
 
+            if (context.Request.Path.StartsWithSegments("/api/host/receiving") &&
+                path is not ("revision" or "environment" or "beneficiary" or "accountNumber" or "apiToken" or "webhookSecret" or "attemptId"))
+                path = "$";
+
             await Error(context, path, path is "amount" or "expectedDueVnd" || path.EndsWith("amountVnd")
                 ? "invalid_amount" : "invalid_json");
         }
@@ -232,6 +300,12 @@ public static class CampuchiaApp
         catch (SqliteException)
         {
             await Error(context, "$", "unavailable", 503);
+        }
+        catch (System.Security.Cryptography.CryptographicException) when (
+            context.Request.Path.StartsWithSegments("/api/host/receiving") ||
+            context.Request.Path.StartsWithSegments("/api/webhooks/sepay"))
+        {
+            await Error(context, "$", "key_unavailable", 503);
         }
     }
 
