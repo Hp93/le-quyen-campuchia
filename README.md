@@ -2,6 +2,8 @@
 
 Campuchia is a Vietnamese bill-sharing app. The host records expenses in VND, chooses who shared each one and can publish the current bill at a permanent event link.
 
+For a NAS deployment, follow the [Synology deployment runbook](document/deploy-synology.md).
+
 ## Build and run locally
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Open [Campuchia.slnx](Campuchia.slnx) in Visual Studio or run the following PowerShell commands from the repository root. The solution build restores NuGet packages and builds the app and both test projects. ASP.NET Core serves the browser files and creates the database on startup.

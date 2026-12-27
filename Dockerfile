@@ -4,6 +4,7 @@ COPY src/Campuchia/*.csproj ./
 RUN dotnet restore
 COPY src/Campuchia/*.cs ./
 COPY src/Campuchia/Schema.sql ./
+COPY src/Campuchia/TestQrLabel.bin ./
 COPY src/Campuchia/appsettings.json ./
 COPY src/Campuchia/wwwroot/ ./wwwroot/
 RUN dotnet publish -c Release --no-restore -o /app
