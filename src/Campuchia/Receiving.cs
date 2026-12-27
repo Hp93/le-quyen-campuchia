@@ -355,7 +355,8 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
         var changed = false;
 
         if (check is { State: "pending" } && check.Target == target.Identity &&
-            notification is { Id: > 0, Direction: "in", Amount: 1000 } && notification.Number == profile.Number &&
+            notification is { Id: > 0, Direction: "in", Amount: > 0 } &&
+            (environment == "live" || notification.Amount == 1000) && notification.Number == profile.Number &&
             string.Equals(notification.Bank, "TPBank", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrEmpty(memo) && (string.IsNullOrWhiteSpace(notification.Code) || notification.Code == memo))
         {

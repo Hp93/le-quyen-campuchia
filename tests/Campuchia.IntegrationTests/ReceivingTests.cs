@@ -376,6 +376,43 @@ public sealed class ReceivingTests
         return (long)saved["revision"]!;
     }
 
+    [Fact]
+    public async Task LiveProbeAcceptsPositiveAmountWithTheMatchingMemo()
+    {
+        const string environment = "live";
+
+        using var provider = new BankHandler { Host = "userapi.sepay.vn" };
+
+        await using var host = new TestHost { SePayHandler = provider, SePayPublicOrigin = "https://campuchia.example" };
+
+        await host.InitializeAsync();
+
+        using var owner = await Owner(host);
+
+        using var guest = host.CreateClient();
+
+        var credentials = await Post(owner, "/sepay", new { revision = 0, environment, apiToken = "fixture-bearer", webhookSecret = Secret });
+
+        var recipient = await Post(owner, "/recipient", new { revision = (long)credentials["revision"]!, environment, beneficiary = Holder, accountNumber = Number });
+
+        var pending = await Post(owner, "/checks/sepay", new { revision = (long)recipient["revision"]!, environment });
+
+        Assert.Equal("pending", State(pending, "webhook"));
+
+        var code = (string)pending["webhook"]!["code"]!;
+
+        Assert.Equal(HttpStatusCode.OK, await Deliver(guest, code, Secret, amount: 0, environment: environment));
+
+        Assert.Equal(HttpStatusCode.OK, await Deliver(guest, code + " extra", Secret, amount: 5000, environment: environment));
+
+        Assert.Equal("pending", State(await Settings(owner), "webhook"));
+
+        Assert.Equal(HttpStatusCode.OK, await Deliver(guest, code, Secret, amount: 5000, environment: environment));
+
+        Assert.Equal("passed", State(await Settings(owner), "webhook"));
+    }
+
+
     internal static async Task<JsonObject> Settings(HttpClient owner) =>
         (await owner.GetFromJsonAsync<JsonObject>(Path))!;
 
@@ -394,7 +431,8 @@ public sealed class ReceivingTests
 
 
     internal static async Task<HttpStatusCode> Deliver(HttpClient guest, string code, string secret, int amount = 1000,
-        DateTimeOffset? time = null, string? extractedCode = null, long transactionId = 12345, DateTimeOffset? booked = null)
+        DateTimeOffset? time = null, string? extractedCode = null, long transactionId = 12345, DateTimeOffset? booked = null,
+        string environment = "test")
     {
         var body = System.Text.Json.JsonSerializer.Serialize(new
         {
@@ -407,7 +445,10 @@ public sealed class ReceivingTests
 
         var signature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(timestamp + "." + body));
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, Webhook) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/webhooks/sepay/{environment}")
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
 
         request.Headers.Add("X-SePay-Timestamp", timestamp);
 
@@ -420,6 +461,8 @@ public sealed class ReceivingTests
 
     internal class BankHandler : HttpMessageHandler
     {
+        internal string Host { get; init; } = "userapi-sandbox.sepay.vn";
+
         internal bool RejectToken { get; set; }
 
         internal bool MissingAccount { get; set; }
@@ -435,7 +478,7 @@ public sealed class ReceivingTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal("userapi-sandbox.sepay.vn", request.RequestUri!.Host);
+            Assert.Equal(Host, request.RequestUri!.Host);
 
             Assert.Equal("fixture-bearer", request.Headers.Authorization?.Parameter);
 

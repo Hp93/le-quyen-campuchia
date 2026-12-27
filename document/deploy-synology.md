@@ -1,6 +1,6 @@
 # Deploy Campuchia to Synology NAS
 
-Run Campuchia in Synology Container Manager. Cloudflare Tunnel serves the public HTTPS hostname and sends requests to Campuchia over a private Docker network.
+Run Campuchia in Synology Container Manager. Cloudflare Tunnel serves the public HTTPS hostname and sends requests to a published port on the NAS's LAN address.
 
 Replace `campuchia.example.com` and `/volume1/docker/campuchia` with your hostname and NAS path. Run **NAS** shell commands over SSH with a DSM administrator account.
 
@@ -74,69 +74,43 @@ Save the following as `/volume1/docker/campuchia/config/appsettings.json`. Regis
     }
   },
   "SePay": {
-    "TrustedProxy": "172.30.83.2"
+    "TrustedProxy": "192.168.0.2"
   }
 }
 ```
 
 Campuchia defaults to Production. Use the optional `appsettings.Production.json` for deployment secrets such as the receiving-certificate password. It overrides matching values from `appsettings.json`. ASP.NET Core loads these two filenames in Production, so put any existing deployable secrets in the production override. Set each mounted JSON file's owner to the image UID and mode to `0600`. Create each file before adding its bind mount. After editing either file on the NAS, recreate the container so it starts with the latest configuration. [ASP.NET Core configuration](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/?view=aspnetcore-10.0)
 
-Create the dedicated bridge network once on the **NAS**. Choose an unused subnet if the example overlaps your Docker, LAN or VPN networks. If you change it, update the connector IP in both the JSON above and the connector configuration in step 4.
+Set `SePay.TrustedProxy` to the connector's IP as seen by Campuchia. This setting applies to the entire app, including Google sign-in and the host session, even when SePay is disabled. The example assumes the connector runs on a separate LAN device at `192.168.0.2`. If the connector runs on the NAS or in another container, verify the observed IP using the HTTPS probe and troubleshooting steps below.
 
-```sh
-sudo docker network create --subnet 172.30.83.0/24 --ip-range 172.30.83.128/25 campuchia-tunnel
-```
-
-In **Container Manager → Project → Create**, name the project `campuchia`, choose `/volume1/docker/campuchia/project` and paste the YAML below. Substitute the imported image tag. Uncomment the optional JSON bind only if the file exists. Skip the Web Station portal and start the project. [Synology project setup](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)
+In **Container Manager → Project → Create**, name the project `campuchia`, choose `/volume1/docker/campuchia/project` and paste the YAML below. Substitute the imported image tag and replace `192.168.0.1` with the **NAS's LAN IP**. Uncomment the optional JSON bind only if the file exists. For an existing project, replace the YAML and redeploy it. [Synology project setup](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)
 
 ```yaml
 services:
   app:
     image: campuchia:REPLACE_WITH_RELEASE_TAG
     restart: unless-stopped
+    ports:
+      - "192.168.0.1:18080:8080"
     volumes:
       - /volume1/docker/campuchia/data:/data
       - /volume1/docker/campuchia/logs:/data/logs
       - /volume1/docker/campuchia/session:/home/app/.aspnet/DataProtection-Keys
       - /volume1/docker/campuchia/config/appsettings.json:/app/appsettings.json:ro
       # - /volume1/docker/campuchia/config/appsettings.Production.json:/app/appsettings.Production.json:ro
-    networks:
-      tunnel:
-        aliases:
-          - campuchia-app
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-networks:
-  tunnel:
-    external: true
-    name: campuchia-tunnel
 ```
 
-Confirm the container is running and `data/campuchia.db` appears on the NAS. The `logs` directory can stay empty until a warning or error is logged.
+Compose creates its default network and publishes NAS port `18080` to Campuchia's HTTP port `8080`. Keep `18080` on the LAN and leave router port forwarding disabled for it. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+
+Confirm the container is running and `data/campuchia.db` appears on the NAS. `Logging.File.MinimumLevel` in `appsettings.json` controls which entries Campuchia writes to the mounted `logs` directory. The directory can stay empty until an entry reaches that level. Container Manager captures console output separately using the NAS Docker logging defaults.
 
 ## 4. Route Cloudflare Tunnel and verify the release
 
-Run the `cloudflared` connector on the NAS as a container. Attach it to `campuchia-tunnel` at `172.30.83.2`, matching `SePay.TrustedProxy`. If the connector already has a Compose project, add this network to it and keep its existing network attachments and credentials. Store the attachment in the connector's Compose file so it survives replacement.
-
-```yaml
-services:
-  cloudflared:
-    networks:
-      tunnel:
-        ipv4_address: 172.30.83.2
-networks:
-  tunnel:
-    external: true
-    name: campuchia-tunnel
-```
+From the device or network where `cloudflared` runs, check that `http://192.168.0.1:18080/healthz` returns HTTP 200. Use the actual NAS LAN IP and the host port from your Compose file.
 
 For a new dashboard-managed connector, keep the tunnel token in a protected file and use `tunnel run --token-file /run/secrets/tunnel-token` with that file mounted read-only. Use a `cloudflared` version that supports `--token-file` and make the file readable by the connector's container user. [Cloudflare connector parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/)
 
-In Cloudflare, open **Networking → Tunnels**, select your tunnel and add a **Published application** route. Use hostname `campuchia.example.com` and service URL `http://campuchia-app:8080`. Cloudflare terminates public TLS and forwards the original scheme in `X-Forwarded-Proto`. Campuchia accepts that header from the connector's fixed IP. Keep the route reachable by signed-out guests and the SePay sender if you use shared links and direct webhooks. A hostname-wide Cloudflare Access login would block those clients. [Publish an application](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Cloudflare request headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
+In Cloudflare, open **Networking → Tunnels**, select your tunnel and add or edit the **Published application** route. Use hostname `campuchia.example.com` and service URL `http://192.168.0.1:18080`, with your NAS address. Cloudflare terminates public TLS and forwards the original scheme in `X-Forwarded-Proto`. Campuchia accepts that header from the IP in `SePay.TrustedProxy`. Keep the route reachable by signed-out guests and the SePay sender if you use shared links and direct webhooks. A hostname-wide Cloudflare Access login would block those clients. [Publish an application](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Cloudflare request headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
 
 1. From an intended client network, run the checks below. Expect **200** for health and **415** for the webhook probe. The probe omits the JSON content type to verify that the request reached Campuchia and passed its HTTPS check without processing a transaction.
 
@@ -158,12 +132,20 @@ In Cloudflare, open **Networking → Tunnels**, select your tunnel and add a **P
 
 The host can use private events and manual payments before setting up SePay. Sharing an event with outstanding payments requires usable Test QR requests in this release. Keep real-money QR collection out of this rollout. [Payment QR acceptance criteria](E07/acceptance.md) · [Release checks](EPICS.md#release-checks)
 
-1. Create a dedicated PKCS#12 certificate with a private key and a strong password for Campuchia's receiving key ring. A self-signed certificate is suitable for local key encryption. Store it as `/volume1/docker/campuchia/certificates/receiving.pfx`. Set the file's owner to the image UID and mode to `0600`, and restrict the parent directory to deployment operators. Create `/volume1/docker/campuchia/receiving-keys` writable by the image UID with mode `0700`.
-2. Add the public origin and receiving key paths under `SePay` in `config/appsettings.json`, keeping the existing `TrustedProxy` setting.
+1. In a private folder on a machine with OpenSSL, run these commands to create a self-signed RSA certificate and package it with its private key as `receiving.pfx`. The first command prompts for a private-key passphrase. The second asks for that passphrase and then for a new PFX export password. Use the export password in step 3.
+
+   ```sh
+   openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -subj "/CN=Campuchia SePay Key Protection" -keyout receiving.key -out receiving.crt
+   openssl pkcs12 -export -inkey receiving.key -in receiving.crt -out receiving.pfx
+   openssl pkcs12 -in receiving.pfx -info -noout
+   ```
+
+   Copy only `receiving.pfx` to `/volume1/docker/campuchia/certificates/receiving.pfx`. Give the container's effective UID read access to the file and restrict access to it on the NAS. Create `/volume1/docker/campuchia/receiving-keys` and give that same UID write access. Keep an encrypted backup of the PFX and its password with the key ring. This certificate protects stored SePay credentials. Cloudflare continues to provide public HTTPS. [OpenSSL certificate command](https://docs.openssl.org/3.0/man1/openssl-req/) · [OpenSSL PKCS#12 command](https://docs.openssl.org/3.0/man1/openssl-pkcs12/)
+2. Add `PublicOrigin` and the receiving key paths to the existing `SePay` section in `config/appsettings.json`. Keep your working `TrustedProxy` value. Set `PublicOrigin` to your public HTTPS scheme and hostname, for example `https://pay.phamhung.vn`. Leave the path out. Campuchia appends `/api/webhooks/sepay/test` or `/api/webhooks/sepay/live` and displays the result in the read-only webhook field.
 
    ```json
    "SePay": {
-     "TrustedProxy": "172.30.83.2",
+     "TrustedProxy": "192.168.0.2",
      "PublicOrigin": "https://campuchia.example.com",
      "KeyDirectory": "/receiving-keys",
      "KeyCertificate": "/certificates/receiving.pfx"
@@ -193,7 +175,7 @@ The host can use private events and manual payments before setting up SePay. Sha
 - **Back up.** Stop the project in Container Manager before copying the entire `data` directory, including any SQLite sidecar files. Copy `logs`, `session`, `config`, the deployed Compose file and any `receiving-keys` and certificate files. Keep the tunnel hostname and connector configuration with your deployment records and protect the tunnel token in your secret store. Preserve ownership and permissions and keep an encrypted off-NAS copy. Restart and check `/healthz`. Test restoring into a separate project with separate data paths on a private network without a public tunnel route.
 - **Upgrade.** Review schema compatibility before pointing the new image at the existing database. Stop the project and take a backup, then import the new image with a fresh tag. Update the YAML image tag and redeploy with the same mounts. Repeat the startup, browser and persistence checks, plus the Test receiving check if enabled. Retain the prior image, Compose file and matching backup. The current schema is initialized on startup and there is no schema migration mechanism. A schema-changing release needs an explicit data plan before the upgrade.
 - **Roll back.** Stop the failed project and save a copy of its current state. Restore the prior Compose definition and image. Reuse the current data only if it remains compatible with the prior release. Otherwise, restore the matching pre-upgrade backup as a set into clean directories, including keys and any certificate/config files. Verify permissions and repeat the release checks. A point-in-time restore can discard changes made after the backup. Review any payments and event edits made since then before resuming collection.
-- **Monitor.** Check container restarts, tunnel health, free space, Container Manager logs and the NAS `logs` directory. Docker console logs rotate with the Compose settings. Apply a NAS retention policy to dated JSON logs and backups. If Test receiving is enabled, review **Đối soát giao dịch** after downtime. Reconciliation starts with the app, repeats every 15 minutes and defaults to a 24-hour lookback.
+- **Monitor.** Check container restarts, tunnel health, free space, Container Manager logs and the NAS `logs` directory. Apply a NAS retention policy to dated JSON logs and backups. If Test receiving is enabled, review **Đối soát giao dịch** after downtime. Reconciliation starts with the app, repeats every 15 minutes and defaults to a 24-hour lookback.
 
 ## Troubleshooting
 
@@ -201,8 +183,13 @@ The host can use private events and manual payments before setting up SePay. Sha
 | --- | --- |
 | Image reports `exec format error` | NAS architecture and imported image platform. |
 | Container restarts or reports SQLite access errors | Bind paths, UID, directory permissions, free disk space and the startup logs. |
-| Public health check returns 502 | Check both containers are running and attached to `campuchia-tunnel`, and that the route points to `http://campuchia-app:8080`. |
-| Public webhook probe returns 400 instead of 415 | Check `X-Forwarded-Proto` and the connector IP in `SePay.TrustedProxy`. Under `Logging → LogLevel` in the mounted JSON, set the `Microsoft.AspNetCore.HttpOverrides` category to `Debug`. Recreate the container and look for **Unknown proxy** in its logs. Verify the peer is the connector before trusting its IP. Remove the debug override afterward. |
-| Google rejects sign-in or redirects | Check the browser's exact HTTPS origin, Google redirect URI, configured host email and OAuth test-user settings. If sessions disappear on replacement, check that the session key mount is writable and reused. |
+| Public health check returns 502 | Check that Campuchia is running and that the connector can reach the NAS's LAN IP and published port. Verify the Cloudflare route uses that same address and port. |
+| `GET /api/host/session` returns 500 after sign-in | Look for `AntiforgeryOptions.Cookie.SecurePolicy` and a non-SSL request in the container logs. Run the public webhook probe in step 4. A 400 means Campuchia sees HTTP and cannot issue the secure antiforgery cookie. After fixing proxy trust, verify the probe returns 415 and the signed-in session returns 200. |
+| Public webhook probe returns 400 instead of 415 | Check `X-Forwarded-Proto` and the connector IP in `SePay.TrustedProxy`. The app enables forwarding only when this setting contains a valid IP. For diagnosis, use `127.0.0.1` temporarily if the setting is missing. Under `Logging → LogLevel` in the mounted JSON, set the `Microsoft.AspNetCore.HttpOverrides` category to `Debug`. Recreate the container, repeat the probe and look for **Unknown proxy** in the container console. Verify the peer is the connector before trusting its IP. If multiple clients appear under the same address, restrict access to the backend to the connector first. Remove the debug override and recreate the container. |
+| Google returns to Campuchia and sign-in fails | In browser DevTools, open **Network**, enable **Preserve log**, retry and inspect `POST /auth/google`. A 400 points to the callback form, credential or Google CSRF cookie. A 401 points to ID token verification, including the configured client ID and NAS clock. A 403 with an access-denied message points to the allowed email or account type. A 503 with a Google connection message points to outbound connectivity. A 503 with JSON containing `unavailable` points to SQLite. Check Container Manager's logs for warnings from `Campuchia.HostAccess`. Keep cookie and credential values private. |
+| NAS log directory is empty | The image uses `/data` for SQLite and `/data/logs` for application logs. Check the mount targets and write permissions. A JSON log file appears only after an entry reaches the configured threshold. |
+| Google DNS lookup hangs inside the container | In the app's terminal, run `timeout 10 getent ahostsv4 www.googleapis.com`. If it times out, check the NAS DNS settings in **Control Panel → Network → General**. You can set `dns` on the `app` service in Compose to a resolver reachable from the NAS. Redeploy the project and repeat the lookup. [Compose DNS settings](https://docs.docker.com/reference/compose-file/container-spec/#dns) |
+| Startup fails with `SQLite Error 14: unable to open database file` | Check that the NAS source mounted at `/data` is a directory writable by Campuchia's runtime UID `1654`. DSM permissions for a Container Manager account are separate from the container process's permissions. To keep File Station access, grant a dedicated DSM group read/write access to the data directory and its existing files, then add that group's numeric GID to the service with `group_add`. A fresh Docker named volume at `/data` is another option if File Station access is unnecessary. Back up an existing database before changing mounts. |
+| Sessions disappear after container replacement | Check that the session key mount is writable and reused. |
 | SePay returns 401 | Check the configured public origin, Test webhook signing method and matching secret, NAS clock, and the reason code in the app logs. Retry with a fresh probe code. |
 | SePay returns 503 or `key_unavailable` | Check the receiving-key mount, PFX path, password, file permissions and whether the original certificate is available for keys created before a certificate change. |
