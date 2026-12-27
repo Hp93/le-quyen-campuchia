@@ -38,6 +38,7 @@ const messages = {
   payment_reason_length: "Lý do xác nhận dài tối đa 280 ký tự.",
   reversal_reason_length: "Lý do hủy dài tối đa 180 ký tự.",
   payment_total_limit: "Tổng tiền đã thu vượt giới hạn tính toán.",
+  refund_storage_rejected: "Chưa lưu khoản hoàn tiền. Cơ sở dữ liệu từ chối bản ghi. Hãy kiểm tra phiên bản cơ sở dữ liệu trên máy chủ.",
   selection_required: "Chọn ít nhất một người để chia tiền.",
   body_limit: "Hóa đơn vượt quá giới hạn 256 KiB. Hãy rút gọn trước khi gửi lại.",
   total_limit: "Tổng chi vượt giới hạn tính toán.",
@@ -100,10 +101,10 @@ function showError(field, code) {
   return null;
 }
 
-async function request(path, body) {
+async function request(path, body, headers) {
   const response = await fetch(path, body ? {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": token },
+    headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": token, ...headers },
     body: JSON.stringify(body)
   } : {});
   if (response.status === 401 || response.status === 403) {
@@ -111,7 +112,12 @@ async function request(path, body) {
     throw new Error("Vui lòng đăng nhập lại.");
   }
   if (response.status === 404) throw new Error("Không tìm thấy sự kiện.");
-  if (response.status >= 500) throw new Error("Không thể kết nối với máy chủ.");
+  if (response.status >= 500) {
+    const error = (await response.json().catch(() => null))?.errors?.[0];
+    if (error?.code === "refund_storage_rejected")
+      throw Object.assign(new Error(messages[error.code]), error);
+    throw new Error("Không thể hoàn tất yêu cầu trên máy chủ.");
+  }
   if (response.status === 204) return;
   const data = await response.json();
   if (response.ok) return data;
@@ -185,6 +191,7 @@ function showEvent(saved) {
     members: new Map(bill.members.map(member => [member.code, member])),
     editMember: member => openEditor("member", member),
     confirmPayment: openPayment,
+    recordRefund: openPayment,
     openDues: saved.openDues ?? []
   }));
   byId("expense-count").textContent = bill.expenses.length;
@@ -315,6 +322,7 @@ function openEditor(kind, item) {
     : (editing ? "Sửa khoản chi" : "Thêm khoản chi");
   const submitLabel = creating ? "Tạo bản nháp" : editing ? "Lưu thay đổi" : "Thêm";
   draft = { kind, id: item?.id, submitLabel, revision: accepted?.revision };
+  correctionStep();
   if (creating) draft.createKey = crypto.randomUUID();
   byId("dialog-title").textContent = title;
   byId("event-fields").hidden = !details;
@@ -325,7 +333,7 @@ function openEditor(kind, item) {
   for (const id of ["delete-prompt", "conflict", "suggest"]) byId(id).hidden = true;
   byId("delete").hidden = !editing || details;
   byId("delete").textContent = member ? "Xóa thành viên" : "Xóa khoản chi";
-  byId("submit").textContent = submitLabel;
+  byId("submit").textContent = editLabel();
   byId("cancel").textContent = "Hủy";
   if (details) {
     byId("title").value = item.title ?? "";
@@ -394,11 +402,12 @@ function confirmRemoval() {
     const expense = expenses.find(e => e.id === draft.id);
     prompt.textContent = "Xóa “" + expense.label + "” và tính lại phần chia của các thành viên?";
   }
-  byId("submit").textContent = draft.submitLabel;
+  byId("submit").textContent = editLabel();
   byId("cancel").focus();
 }
 
 function review(current, pending) {
+  correctionStep();
   showEvent(current);
   const { members, expenses } = current.bill;
   const target = pending.kind.endsWith("Member") ? members : expenses;
@@ -413,6 +422,7 @@ function review(current, pending) {
     byId("code").value = current.code;
     example();
   }
+  const selectionChanged = pending.participantIds?.some(id => !members.some(member => member.id === id));
   if (draft.kind === "expense") participantInputs(pending.participantIds);
   if (draft.kind === "removeMember" || draft.kind === "deleteExpense") confirmRemoval();
   const box = byId("conflict");
@@ -420,6 +430,7 @@ function review(current, pending) {
   box.replaceChildren(element("strong", "Sự kiện đã thay đổi. Kiểm tra trước khi lưu lại."),
     element("p", current.title + " · " + current.code + " · " + displayDate(current.date)),
     element("p", members.map(m => m.name).join(", ")));
+  if (selectionChanged) box.append(element("p", "Có thành viên đã bị xóa. Hãy kiểm tra lại người cùng chia."));
   const names = new Map(members.map(member => [member.id, member.name]));
   for (const expense of expenses) {
     box.append(moneyLine(expense.label, expense.amount),
@@ -432,37 +443,123 @@ function review(current, pending) {
   byId("cancel").textContent = "Bỏ thay đổi";
   draft.submitLabel = draft.kind === "removeMember" || draft.kind === "deleteExpense"
     ? byId("delete").textContent : "Lưu thay đổi";
-  byId("submit").textContent = draft.submitLabel;
+  byId("submit").textContent = editLabel();
   byId("cancel").focus();
 }
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["fields", "submit", "cancel", "delete"]) byId(id).disabled = busy;
+  for (const id of ["fields", "submit", "cancel", "delete", "correction-back"]) byId(id).disabled = busy;
 }
+
+function requiresCorrection() {
+  return ["expense", "removeMember", "deleteExpense"].includes(draft.kind) &&
+    (accepted.shareStatus !== "draft" || accepted.requiresCorrectionPreview);
+}
+
+function editLabel() {
+  return draft.correction ? "Lưu thay đổi" : requiresCorrection() ? "Xem thay đổi" : draft.submitLabel;
+}
+
+function correctionStep(comparison, command) {
+  const box = byId("correction-preview");
+  const wasReviewing = !!draft.correction;
+  if (comparison) draft.formTitle = byId("dialog-title").textContent;
+  draft.correction = comparison && { command, token: comparison.previewToken };
+  box.hidden = byId("correction-back").hidden = !comparison;
+  byId("fields").hidden = !!comparison;
+  if (wasReviewing) {
+    byId("dialog-title").textContent = draft.formTitle;
+    byId("delete").hidden = !draft.id || draft.kind !== "expense";
+  }
+  if (!comparison) return;
+  byId("conflict").hidden = true;
+  byId("delete").hidden = true;
+  byId("dialog-title").textContent = "Xem thay đổi";
+  const { before, after, affectedCodes, shareStatus } = comparison;
+  const compare = (label, a, b) => element("p", label + " · " + a + " → " + b);
+  const status = side => shareStatus === "draft" ? "Bản nháp" :
+    side.view.status === "complete" ? "Đã hoàn tất" : "Đang diễn ra";
+  const expense = (side, id) => {
+    const line = side.bill.expenses.find(row => row.id === id);
+    if (!line) return "—";
+    const names = line.participantIds.map(pid => side.bill.members.find(row => row.id === pid).name);
+    return line.label + " · " + money(line.amount) + " · " + names.join(", ");
+  };
+  box.replaceChildren(element("strong", "Hiện tại → Sau thay đổi"));
+  if (command.kind === "removeMember") {
+    const member = before.bill.members.find(row => row.id === command.id);
+    box.append(element("p", "Xóa " + member.name + " · " + member.code + ". Lịch sử thanh toán được giữ nguyên."));
+    for (const line of before.bill.expenses.filter(row => row.participantIds.includes(command.id)))
+      box.append(compare("Khoản chi", expense(before, line.id), expense(after, line.id)));
+  } else {
+    box.append(compare("Khoản chi", expense(before, command.id), expense(after, command.id ?? "new")));
+  }
+  for (const [label, a, b] of [
+    ["Tổng chi", before.result.totalVnd, after.result.totalVnd], ["Đã thu", before.net, after.net],
+    ["Còn phải thu", before.collect, after.collect], ["Cần hoàn lại", before.refund, after.refund],
+    ["Phần tham gia của chủ nhóm", before.view.hostDetail.participationVnd, after.view.hostDetail.participationVnd],
+    ["Phần lẻ chủ nhóm chịu", before.view.hostDetail.hostRemainderVnd, after.view.hostDetail.hostRemainderVnd]
+  ]) box.append(compare(label, money(a), money(b)));
+  box.append(compare("Trạng thái", status(before), status(after)));
+  const unchanged = element("details");
+  unchanged.append(element("summary", "Thành viên không thay đổi"));
+  const old = new Map(before.view.members.map(row => [row.code, row]));
+  const next = new Map(after.view.members.map(row => [row.code, row]));
+  const balance = (row, reopened = false) => !row ? "Đã rời nhóm · Phần chia " + money(0) : row.isHost
+    ? "Chi phí " + money(row.shareVnd)
+    : "Phần chia " + money(row.shareVnd) + " · Đã trả " + money(row.netRepaidVnd) + " · " +
+      (row.status === "review" ? "Đang kiểm tra · " : "") +
+      (row.refundDueVnd ? "Cần hoàn lại " + money(row.refundDueVnd) : row.dueVnd
+        ? (reopened ? "Cần thanh toán thêm " : "Cần thanh toán ") + money(row.dueVnd)
+        : row.status === "refunded" ? "Đã hoàn tiền" : row.status === "paid" ? "Đã thanh toán" : "Không cần thanh toán");
+  for (const code of [...new Set([...old.keys(), ...next.keys()])].sort()) {
+    const a = old.get(code), b = next.get(code);
+    const parent = affectedCodes.includes(code) ? box : unchanged;
+    parent.append(compare((b ?? a).name + " · " + code, balance(a),
+      balance(b, a?.status === "paid" || a?.status === "refunded")));
+  }
+  if (unchanged.children.length > 1) box.append(unchanged);
+  box.append(element("p", shareStatus === "on"
+    ? "Các khoản đã trả được giữ nguyên. Bạn bè sẽ thấy thay đổi sau khi lưu."
+    : "Các khoản đã trả được giữ nguyên. Thay đổi này vẫn ở chế độ riêng tư."));
+  box.focus();
+}
+
+byId("correction-back").onclick = () => {
+  correctionStep();
+  clearErrors();
+  byId("submit").textContent = editLabel();
+  (draft.kind === "expense" ? byId("label") : byId("submit")).focus();
+};
 
 form.onsubmit = async event => {
   event.preventDefault();
   if (busy) return;
   clearErrors();
-  const pending = candidate();
+  const pending = draft.correction?.command ?? candidate();
   if (!pending) return;
   const creating = draft.kind === "create";
+  const comparing = !draft.correction && requiresCorrection();
   setBusy(true);
-  byId("submit").textContent = "Đang lưu…";
+  byId("submit").textContent = comparing ? "Đang tính…" : "Đang lưu…";
   byId("save-status").textContent = "";
   let result;
   try {
-    result = await request(creating ? eventsPath : eventsPath + "/" + accepted.id + "/changes", pending);
+    const headers = draft.correction && { "X-Correction-Preview": draft.correction.token };
+    result = await request(creating ? eventsPath : eventsPath + "/" + accepted.id + "/changes" +
+      (comparing ? "/preview" : ""), pending, headers);
   } catch (error) {
     setBusy(false);
     if (!error.code) {
-      byId("form-error").textContent = "Chưa xác nhận đã lưu. Vui lòng thử lại.";
+      byId("form-error").textContent = comparing ? "Chưa tải được thay đổi. Vui lòng thử lại." :
+        "Chưa xác nhận đã lưu. Vui lòng thử lại.";
       byId("submit").textContent = "Thử lại";
       byId("submit").focus();
       return;
     }
-    byId("submit").textContent = draft.submitLabel;
+    if (draft.correction) correctionStep();
+    byId("submit").textContent = editLabel();
     const field = error.path?.split(".").pop();
     showError(field === "participantIds" ? "participants" : field, error.code);
     if (error.code === "duplicate_code") suggestCode();
@@ -474,6 +571,11 @@ form.onsubmit = async event => {
   }
   setBusy(false);
   if (result.conflict) return review(result.conflict, pending);
+  if (comparing) {
+    correctionStep(result, pending);
+    byId("submit").textContent = editLabel();
+    return;
+  }
   dialog.close();
   showEvent(result);
   byId("save-status").textContent = "Đã lưu";
@@ -499,7 +601,7 @@ async function suggestCode() {
 }
 
 function changed() {
-  byId("submit").textContent = draft.submitLabel;
+  byId("submit").textContent = editLabel();
   clearErrors();
   if (draft.kind === "create" || draft.kind === "details") {
     byId("suggest").hidden = true;

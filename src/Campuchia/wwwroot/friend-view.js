@@ -31,11 +31,18 @@ const pendingReasons = {
   review_and_refund: "Chờ kiểm tra và hoàn tiền"
 };
 
-function memberBreakdown(member, hostDetail, showParticipants) {
+function memberBreakdown(member, hostDetail, showParticipants, owner, members) {
   const detail = element("div", undefined, "breakdown");
   if (member.isHost && hostDetail.refundRecipients.length) {
     detail.append(element("h3", "Cần hoàn tiền"));
-    for (const refund of hostDetail.refundRecipients) detail.append(moneyLine(refund.name, refund.amountVnd));
+    if (owner?.recordRefund) {
+      for (const recipient of members.filter(row => row.refundDueVnd > 0)) {
+        detail.append(moneyLine(recipient.name + " · " + recipient.code, recipient.refundDueVnd));
+        if (recipient.status === "refund_due") detail.append(refundButton(owner, recipient));
+      }
+    } else {
+      for (const refund of hostDetail.refundRecipients) detail.append(moneyLine(refund.name, refund.amountVnd));
+    }
   }
   for (const expense of member.lines) {
     const line = moneyLine(expense.label, expense.participationVnd);
@@ -86,7 +93,15 @@ function memberBreakdown(member, hostDetail, showParticipants) {
   return detail;
 }
 
-function memberRow(member, hostDetail, owner, previous) {
+function refundButton(owner, member) {
+  const button = element("button", "Ghi nhận hoàn tiền", "outline");
+  button.type = "button";
+  button.setAttribute("aria-label", button.textContent + " · " + member.name + " · " + member.code);
+  button.onclick = () => owner.recordRefund(null, member, button, true);
+  return button;
+}
+
+function memberRow(member, hostDetail, owner, previous, members) {
   const refunds = hostDetail.refundRecipients;
   const status = member.isHost && refunds.length ? "host_refund" : member.status;
   const amount = status === "host_refund" ? refunds.reduce((sum, row) => sum + row.amountVnd, 0)
@@ -122,7 +137,7 @@ function memberRow(member, hostDetail, owner, previous) {
   }
   function populate() {
     if (!details.open || details.children.length > 1) return;
-    const breakdown = memberBreakdown(member, hostDetail, previous?.showParticipants ?? false);
+    const breakdown = memberBreakdown(member, hostDetail, previous?.showParticipants ?? false, owner, members);
     const openDues = owner?.openDues.filter(line => line.memberCode === member.code) ?? [];
     if (openDues.length) {
       breakdown.append(element("h3", "Các khoản chưa quyết toán"),
@@ -134,6 +149,7 @@ function memberRow(member, hostDetail, owner, previous) {
       confirm.onclick = () => owner.confirmPayment(editable, member, confirm);
       breakdown.append(confirm);
     }
+    if (owner?.recordRefund && member.status === "refund_due") breakdown.append(refundButton(owner, member));
     details.append(breakdown);
   }
   details.addEventListener("toggle", populate);
@@ -145,7 +161,7 @@ export function memberRows(container, view, owner) {
   const expanded = new Map([...container.querySelectorAll("details[data-member][open]")].map(row => [
     row.dataset.member, { open: true, showParticipants: !!row.querySelector(".breakdown-participants[open]") }
   ]));
-  return view.members.map(member => memberRow(member, view.hostDetail, owner, expanded.get(member.code)));
+  return view.members.map(member => memberRow(member, view.hostDetail, owner, expanded.get(member.code), view.members));
 }
 
 function metadata(value, symbol) {

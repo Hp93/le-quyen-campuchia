@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS PaymentEntries (
     MemberId INTEGER NOT NULL,
     ActorAccountId INTEGER NOT NULL REFERENCES Accounts(AccountId),
     ActionId TEXT NOT NULL UNIQUE CHECK (length(ActionId) = 36),
-    Amount INTEGER NOT NULL CHECK (Amount BETWEEN 1 AND 9007199254740991),
+    Amount INTEGER NOT NULL CHECK (Amount <> 0 AND Amount BETWEEN -9007199254740991 AND 9007199254740991),
     Method TEXT NOT NULL CHECK (Method IN ('cash', 'verified_bank')),
     PaidAt TEXT NOT NULL,
     Reference TEXT CHECK (Reference IS NULL OR (Method = 'verified_bank' AND length(Reference) BETWEEN 1 AND 60)),

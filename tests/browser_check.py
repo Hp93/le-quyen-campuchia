@@ -435,6 +435,14 @@ def check_sharing(browser):
     manage.locator(".expense").click()
     manage.locator("#amount").fill("640000")
     manage.locator("#submit").click()
+    expect(manage.locator("#correction-preview")).to_contain_text("640.000 ₫")
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.due .detail")).to_contain_text("600.000 ₫")
+    manage.locator("#correction-back").click()
+    expect(manage.locator("#amount")).to_have_value("640000")
+    manage.locator("#submit").click()
+    expect(manage.locator("#correction-preview")).to_be_focused()
+    manage.locator("#submit").click()
     expect(manage.locator("#save-status")).to_have_text("Đã lưu")
     for viewer in (left, right):
         expect(viewer.locator(".friend-row.due .detail")).to_contain_text("640.000 ₫")
@@ -455,6 +463,8 @@ def check_sharing(browser):
     manage.locator("#add-expense").click()
     manage.locator("#label").fill("Kem")
     manage.locator("#amount").fill("80000")
+    manage.locator("#submit").click()
+    expect(manage.locator("#correction-preview")).to_contain_text("chế độ riêng tư")
     manage.locator("#submit").click()
     expect(manage.locator("#total")).to_have_text("720.000 ₫")
     manage.locator("#share-event").click()
@@ -488,29 +498,63 @@ def check_sharing(browser):
         expect(viewer.locator(".friend-row.paid")).to_contain_text("Đã thanh toán")
         expect(viewer.locator(".friend-event-status")).to_have_text("Đã hoàn tất")
         assert viewer.get_by_text("001845").count() == 0
+    manage.locator(".expense").first.click()
+    manage.locator("#amount").fill("600000")
+    manage.locator("#submit").click()
+    expect(manage.locator("#correction-preview")).to_contain_text("Cần hoàn lại 20.000 ₫")
+    manage.locator("#submit").click()
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.refund_due")).to_contain_text("20.000 ₫")
+        expect(viewer.locator(".friend-count")).to_contain_text("Chờ chủ nhóm hoàn tiền")
+    manage.locator("#roster .friend-row.refund_due").get_by_role("button", name="Ghi nhận hoàn tiền").click()
+    expect(manage.locator("#payment-summary")).to_contain_text("20.000 ₫")
+    manage.locator("#payment-reason").fill("Đã hoàn tiền mặt")
+    manage.route("**/payments/refunds", lambda route: route.fulfill(status=500, json={
+        "errors": [{"path": "$", "code": "refund_storage_rejected"}]
+    }), times=1)
+    manage.locator("#payment-submit").click()
+    expect(manage.locator("#payment-error")).to_contain_text("Cơ sở dữ liệu từ chối bản ghi")
+    expect(manage.locator("#payment-reason")).to_have_value("Đã hoàn tiền mặt")
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.refund_due")).to_contain_text("20.000 ₫")
+    manage.locator("#payment-submit").click()
+    expect(manage.locator("#save-status")).to_have_text("Đã ghi nhận hoàn tiền.")
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-row.refunded")).to_contain_text("Đã hoàn tiền")
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đã hoàn tất")
+        assert viewer.get_by_text("Đã hoàn tiền mặt").count() == 0
     manage.locator("#open-payment-history").click()
     expect(manage.locator("#payment-history-entries")).to_contain_text("001845")
     manage.get_by_text("Chi tiết khoản đã thanh toán", exact=True).click()
-    expect(manage.locator("#payment-history-entries details")).to_contain_text("Ăn trưa")
-    expect(manage.locator("#payment-history-entries details")).to_contain_text("640.000 ₫")
+    expect(manage.locator("#payment-history-entries details[open]")).to_contain_text("Ăn trưa")
+    expect(manage.locator("#payment-history-entries details[open]")).to_contain_text("640.000 ₫")
+    manage.locator("#payment-history").get_by_role("button", name="Hủy ghi nhận").click()
+    manage.locator("#payment-reason").fill("Hoàn tiền được nhập nhầm")
+    manage.locator("#payment-submit").click()
+    expect(manage.locator("#payment-history-entries")).to_contain_text("Đã hủy ghi nhận")
     manage.locator("#payment-history").get_by_role("button", name="Hủy ghi nhận").click()
     manage.locator("#payment-reason").fill("Chọn nhầm khoản")
     manage.locator("#payment-submit").click()
     expect(manage.locator("#payment-history-entries")).to_contain_text("Đã hủy ghi nhận")
     manage.locator("#payment-history").get_by_role("button", name="Đóng").click()
     for viewer in (left, right):
-        expect(viewer.locator(".friend-row.due summary")).to_contain_text("360.000 ₫")
+        expect(viewer.locator(".friend-row.due summary")).to_contain_text("340.000 ₫")
         expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
     manage.set_viewport_size({"width": 1280, "height": 800})
     assert manage.locator(".event-members").bounding_box()["x"] < manage.locator(".event-expenses").bounding_box()["x"]
     # A bill with expenses shared only by the host is complete.
     saved = owner.request.get(events + "/" + event_id).json()
     for expense in saved["bill"]["expenses"]:
-        saved = owner.request.post(changes, headers=auth, data={
+        command = {
             "revision": saved["revision"], "kind": "editExpense", "id": expense["id"],
             "label": expense["label"], "amount": expense["amount"],
             "participantIds": [saved["bill"]["hostId"]]
-        }).json()
+        }
+        comparison = owner.request.post(changes + "/preview", headers=auth, data=command)
+        assert comparison.ok
+        saved = owner.request.post(changes, headers={
+            **auth, "X-Correction-Preview": comparison.json()["previewToken"]
+        }, data=command).json()
     manage.reload()
     expect(manage.locator("#event-state.complete .ic")).to_be_visible()
     for viewer in (left, right):

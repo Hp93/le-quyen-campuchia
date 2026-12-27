@@ -143,7 +143,7 @@ The app physically deletes expenses. Validate the source expense against the own
 
 ## PaymentEntries
 
-**Proposed revision.** Private payment history for owner-confirmed cash and verified bank payments. The application inserts a separate reversal row when the host corrects a mistaken confirmation.
+Private history for incoming payments and outgoing refunds recorded by the owner. The application appends a separate reversal if the owner corrects a mistaken entry.
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
@@ -152,19 +152,19 @@ The app physically deletes expenses. Validate the source expense against the own
 | `MemberId` | INTEGER | Member receiving payment credit. A composite foreign key with `EventId` enforces membership in the event. |
 | `ActorAccountId` | INTEGER | Foreign key to the account that recorded the action. |
 | `ActionId` | TEXT | Proposed unique server-generated UUID shared with journal rows for this confirmation or reversal. Each new reversal has its own UUID. |
-| `Amount` | INTEGER | Positive whole VND amount, up to 9,007,199,254,740,991. The server sums the reviewed dues for a confirmation or copies the original amount for a reversal. |
+| `Amount` | INTEGER | Signed whole VND amount with a nonzero magnitude up to 9,007,199,254,740,991. Incoming payments are positive and refunds are negative. A reversal copies the signed original amount. |
 | `Method` | TEXT | `cash` or `verified_bank`. A reversal copies the original method. |
-| `PaidAt` | TEXT | Payment time supplied by the host. A reversal copies the original payment time. |
+| `PaidAt` | TEXT | Transfer time supplied by the host for the payment or refund. A reversal copies the original transfer time. |
 | `Reference` | TEXT, nullable | Optional verified bank reference of 1–60 characters, stored as text to preserve leading zeros. |
 | `Reason` | TEXT | Required private reason. The limit is 280 characters for confirmations and 180 for reversals. |
 | `RecordedAt` | TEXT | Server time when this action was recorded. For a reversal, this is when the reversal was recorded. |
-| `ReversesEntryId` | INTEGER, nullable | Empty for confirmations. For a reversal, links to an earlier entry in the same event and for the same member. Uniqueness permits one reversal row per original. The application validates that the original is a confirmation. |
+| `ReversesEntryId` | INTEGER, nullable | Empty for original payments and refunds. For a reversal, links to an original entry in the same event and for the same member. Uniqueness permits one reversal per original. |
 
-The `PaymentEntriesByEvent` index supports reading history newest first by entry ID. The unique key on `(EventId, MemberId, EntryId)` backs the reversal's composite foreign key. To calculate repaid amounts, the settlement reader sums confirmations without a linked reversal. [Payment writes and history](../src/Campuchia/Events.Payments.cs) · [Settlement calculation](../src/Campuchia/FriendView.cs)
+The `PaymentEntriesByEvent` index supports reading history newest first by entry ID. The unique key on `(EventId, MemberId, EntryId)` backs the reversal's composite foreign key. Net repayments sum signed original entries with no linked reversal. At zero balance, the last effective entry by ID determines the paid or refunded status. [Payment writes and history](../src/Campuchia/Events.Payments.cs) · [Settlement calculation](../src/Campuchia/FriendView.cs)
 
 ### Retry identity
 
-The current implementation stores `SubmissionKey` and `ExpectedRevision`. The proposal removes both columns and the corresponding unique key. An exact confirmation retry must match the complete set linked to one receipt and its normalized details. A reversal retry matches the original receipt and reversal reason. The unique `ReversesEntryId` constraint still enforces one reversal. The event revision continues to guard bill edits. The server generates `ActionId` for history. The client supplies the reviewed due IDs for retry detection. [Write rules](E04/solution.md#confirm-the-complete-set)
+An exact payment or refund retry matches the complete set linked to one entry and its normalized details, including direction. A reversal retry matches the original entry and reversal reason. The event revision guards bill edits. The server assigns `ActionId` to connect entries with their journal rows. [Refund write rules](E05/solution.md#apply-exactly-once)
 
 ## Journal tables
 
@@ -238,4 +238,4 @@ Index each journal by `(ActionId, JournalId)` and by its source key followed by 
 
 ## Reconciliation
 
-For every member, compare the signed open total with current shares less effective net receipts after every financial change. Every confirmation must link to at least one due. Verify that the sum of the linked lines equals the receipt amount, including when viewing a later reversed receipt. E05 will extend this to money returned. [Delivery plan](../EPICS.md)
+For every member and expense, compare signed open dues with current shares less effective signed allocations after each financial change. Every original payment and refund links to at least one due. The signed sum of its linked lines equals the entry amount even after reversal. [Delivery plan](EPICS.md)

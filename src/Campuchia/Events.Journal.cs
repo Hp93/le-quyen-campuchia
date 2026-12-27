@@ -125,12 +125,9 @@ public sealed partial class Events
 
         var expenseIds = changedExpenses.ToHashSet();
 
-        var shares = draft.Bill.Expenses.Where(expense => expenseIds.Contains(long.Parse(expense.Id)))
-            .SelectMany(expense => expense.ParticipantIds.Where(member => member != draft.Bill.HostId)
-                .Select(member => (Key: (MemberId: long.Parse(member), ExpenseId: long.Parse(expense.Id)),
-                    Amount: expense.Amount / expense.ParticipantIds.Length)))
+        var shares = ExpenseShares(draft, expenseIds)
             .Where(row => onlyMember is null || row.Key.MemberId == onlyMember)
-            .ToDictionary(row => row.Key, row => row.Amount);
+            .ToDictionary(row => row.Key, row => row.Value);
 
         var open = ReadDues(tx, draft.Id, "PaymentEntryId IS NULL AND SupersededAt IS NULL")
             .Where(row => expenseIds.Contains(row.ExpenseId) && (onlyMember is null || row.MemberId == onlyMember))
@@ -168,6 +165,23 @@ public sealed partial class Events
 
             journal.Write("MemberDuesJournal", "Add", ("DueId", id), ("EventId", draft.Id),
                 ("MemberId", key.MemberId), ("ExpenseId", key.ExpenseId), ("Amount", amount), ("CreatedAt", createdAt));
+        }
+    }
+
+    private static IEnumerable<KeyValuePair<(long MemberId, long ExpenseId), long>> ExpenseShares(
+        Draft draft, HashSet<long>? expenseIds = null)
+    {
+        var splits = draft.Result.Splits.ToDictionary(split => split.ExpenseId);
+
+        foreach (var expense in draft.Bill.Expenses)
+        {
+            var expenseId = long.Parse(expense.Id);
+
+            if (expenseIds is not null && !expenseIds.Contains(expenseId))
+                continue;
+
+            foreach (var member in expense.ParticipantIds.Where(id => id != draft.Bill.HostId))
+                yield return new((long.Parse(member), expenseId), splits[expense.Id].EachVnd);
         }
     }
 

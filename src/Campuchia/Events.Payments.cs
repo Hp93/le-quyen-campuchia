@@ -32,7 +32,7 @@ public sealed partial class Events
 
         var view = View(tx, draft, includeLines: false);
 
-        var reviews = view.Members.Where(m => m.Status == "review").Select(m => m.Code).ToHashSet();
+        var members = view.Members.ToDictionary(member => member.Code);
 
         var entries = tx.Query("""
             SELECT p.EntryId, m.MemberNo, m.DisplayName, p.Amount, p.Method, p.PaidAt, p.Reference, p.Reason,
@@ -60,16 +60,69 @@ public sealed partial class Events
             entries = entries.Select(entry => new
             {
                 entryId = entry.entryId.ToString(), entry.memberCode, entry.memberName, entry.amountVnd, entry.method, entry.paidAt,
+                kind = entry.reversesEntryId is not null ? "reversal" : entry.amountVnd < 0 ? "refund" : "payment",
                 entry.reference, entry.reason, entry.actorId, entry.actorName, entry.recordedAt, entry.reversesEntryId,
                 entry.reversedByEntryId,
                 breakdown = ReceiptBreakdown(tx, id, entry.reversesEntryId ?? entry.entryId),
                 canReverse = entry.reversesEntryId is null && entry.reversedByEntryId is null &&
-                    !reviews.Contains(entry.memberCode)
+                    members.TryGetValue(entry.memberCode, out var member) && member.Status != "review" &&
+                    CanReverseAmount(view, member, entry.amountVnd)
             }).ToArray()
         });
     }
 
-    public IResult ConfirmPayment(long account, long id, ConfirmPayment input)
+    public IResult ConfirmPayment(long account, long id, ConfirmPayment input) => Settle(account, id, input, refund: false);
+
+    public IResult RecordRefund(long account, long id, ConfirmPayment input) => Settle(account, id, input, refund: true);
+
+    public IResult ReversePayment(long account, long id, ReversePayment input)
+    {
+        using var connection = database.Open();
+
+        using var tx = connection.BeginTransaction(deferred: false);
+
+        var draft = Load(tx, account, id);
+
+        if (draft is null)
+            return Results.NotFound();
+
+        var reason = PaymentReason(input.Reason, 180);
+
+        var paymentId = PositiveId(input.PaymentId, "paymentId");
+
+        var original = FindPayment(tx, id, "EntryId", paymentId);
+
+        if (original is null)
+            return Results.NotFound();
+
+        draft = draft with { View = View(tx, draft) };
+
+        var existing = FindPayment(tx, id, "ReversesEntryId", paymentId);
+
+        if (existing is not null)
+            return existing.Reason == reason ? PaymentSaved(existing.Id, draft, tx)
+                : PaymentConflict("payment_already_reversed", draft, tx);
+
+        if (original.ReversesEntryId is not null)
+            return PaymentConflict("payment_already_reversed", draft, tx);
+
+        var memberCode = PaymentMemberCode(tx, id, original.Details.MemberId);
+
+        var member = draft.View!.Members.SingleOrDefault(m => m.Code == memberCode);
+
+        if (member is null || member.Status == "review" || !CanReverseAmount(draft.View, member, original.Details.Amount))
+            return PaymentConflict("payment_ineligible", draft, tx);
+
+        return CommitPayment(tx, draft, account, original.Details, reason, original.Id,
+            ReadDues(tx, id, "PaymentEntryId = @p1", original.Id));
+    }
+
+    #endregion
+
+
+    #region Payment storage and validation
+
+    private IResult Settle(long account, long id, ConfirmPayment input, bool refund)
     {
         using var connection = database.Open();
 
@@ -83,6 +136,9 @@ public sealed partial class Events
         var reason = PaymentReason(input.Reason, 280);
 
         var details = ConfirmDetails(input);
+
+        if (refund)
+            details = details with { Amount = -details.Amount };
 
         if (input.DueIds is not { Length: > 0 })
             throw new BillError("dueIds", "required");
@@ -122,10 +178,11 @@ public sealed partial class Events
 
         var member = draft.View!.Members.SingleOrDefault(m => m.Code == memberCode);
 
-        if (member?.Status != "due" || !draft.Bill.Members.Any(m => m.Code == memberCode))
+        if (member?.Status != (refund ? "refund_due" : "due") ||
+            (!refund && !draft.Bill.Members.Any(m => m.Code == memberCode)))
             return PaymentConflict("payment_ineligible", draft, tx);
 
-        if (open.Sum(row => row.Amount) != details.Amount || member.DueVnd != details.Amount)
+        if (open.Sum(row => row.Amount) != details.Amount || member.DueVnd - member.RefundDueVnd != details.Amount)
             return PaymentConflict("payment_due_changed", draft, tx);
 
         var totalReceived = draft.View.Members.Sum(m => m.NetRepaidVnd ?? 0);
@@ -136,50 +193,8 @@ public sealed partial class Events
         return CommitPayment(tx, draft, account, details, reason, null, open);
     }
 
-    public IResult ReversePayment(long account, long id, ReversePayment input)
-    {
-        using var connection = database.Open();
-
-        using var tx = connection.BeginTransaction(deferred: false);
-
-        var draft = Load(tx, account, id);
-
-        if (draft is null)
-            return Results.NotFound();
-
-        var reason = PaymentReason(input.Reason, 180);
-
-        var paymentId = PositiveId(input.PaymentId, "paymentId");
-
-        var original = FindPayment(tx, id, "EntryId", paymentId);
-
-        if (original is null)
-            return Results.NotFound();
-
-        draft = draft with { View = View(tx, draft) };
-
-        var existing = FindPayment(tx, id, "ReversesEntryId", paymentId);
-
-        if (existing is not null)
-            return existing.Reason == reason ? PaymentSaved(existing.Id, draft, tx)
-                : PaymentConflict("payment_already_reversed", draft, tx);
-
-        if (original.ReversesEntryId is not null)
-            return PaymentConflict("payment_already_reversed", draft, tx);
-
-        var memberCode = PaymentMemberCode(tx, id, original.Details.MemberId);
-
-        if (draft.View!.Members.Any(m => m.Code == memberCode && m.Status == "review"))
-            return PaymentConflict("payment_ineligible", draft, tx);
-
-        return CommitPayment(tx, draft, account, original.Details, reason, original.Id,
-            ReadDues(tx, id, "PaymentEntryId = @p1", original.Id));
-    }
-
-    #endregion
-
-
-    #region Payment storage and validation
+    private static bool CanReverseAmount(FriendView view, FriendMember member, long amount) =>
+        member.NetRepaidVnd >= amount && view.Members.Sum(row => row.NetRepaidVnd ?? 0) - amount <= MaxExactAmount;
 
     private IResult CommitPayment(SqliteTransaction tx, Draft draft, long account, PaymentDetails details,
         string reason, long? reversesEntryId, IReadOnlyList<DueLine> lines)
@@ -259,15 +274,15 @@ public sealed partial class Events
         return number.HasValue ? ShortCode((int)number.Value, 3) : null;
     }
 
-    private static IResult PaymentSaved(long entryId, Draft draft, SqliteTransaction tx) =>
+    private IResult PaymentSaved(long entryId, Draft draft, SqliteTransaction tx) =>
         Results.Ok(new
         {
-            entryId = entryId.ToString(), draft = draft with { OpenDues = OpenDueSummaries(tx, draft.Id) },
+            entryId = entryId.ToString(), draft = OwnerState(tx, draft),
             reversed = FindPayment(tx, draft.Id, "ReversesEntryId", entryId) is not null
         });
 
-    private static IResult PaymentConflict(string code, Draft draft, SqliteTransaction tx) =>
-        Results.Conflict(new { code, draft = draft with { OpenDues = OpenDueSummaries(tx, draft.Id) } });
+    private IResult PaymentConflict(string code, Draft draft, SqliteTransaction tx) =>
+        Results.Conflict(new { code, draft = OwnerState(tx, draft) });
 
     private static long PositiveId(string? value, string field)
     {

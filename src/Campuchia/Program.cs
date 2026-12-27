@@ -137,7 +137,11 @@ public static class CampuchiaApp
             store.Create(HostAccess.Account(context), await Body<CreateDraft>(context)));
 
         events.MapPost("/{id:long}/changes", async (long id, HttpContext context, Events store) =>
-            store.Change(HostAccess.Account(context), id, await Body<DraftChange>(context)));
+            store.Change(HostAccess.Account(context), id, await Body<DraftChange>(context),
+                context.Request.Headers["X-Correction-Preview"].FirstOrDefault()));
+
+        events.MapPost("/{id:long}/changes/preview", async (long id, HttpContext context, Events store) =>
+            store.PreviewCorrection(HostAccess.Account(context), id, await Body<DraftChange>(context)));
 
         events.MapPost("/{id:long}/sharing", async (long id, HttpContext context, Events store) =>
             store.Share(HostAccess.Account(context), id, await Body<SharingChange>(context)));
@@ -147,6 +151,9 @@ public static class CampuchiaApp
 
         events.MapPost("/{id:long}/payments", async (long id, HttpContext context, Events store) =>
             store.ConfirmPayment(HostAccess.Account(context), id, await Body<ConfirmPayment>(context)));
+
+        events.MapPost("/{id:long}/payments/refunds", async (long id, HttpContext context, Events store) =>
+            store.RecordRefund(HostAccess.Account(context), id, await Body<ConfirmPayment>(context)));
 
         events.MapPost("/{id:long}/payments/reverse", async (long id, HttpContext context, Events store) =>
             store.ReversePayment(HostAccess.Account(context), id, await Body<ReversePayment>(context)));
@@ -211,6 +218,16 @@ public static class CampuchiaApp
         catch (AntiforgeryValidationException)
         {
             await Error(context, "$", "invalid_csrf", 403);
+        }
+        catch (SqliteException error) when (error.SqliteExtendedErrorCode == 275 &&
+            HttpMethods.IsPost(context.Request.Method) &&
+            context.Request.Path.Value?.EndsWith("/payments/refunds", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Campuchia.Refunds");
+
+            logger.LogError("SQLite rejected a refund with a CHECK constraint violation. Verify the database schema.");
+
+            await Error(context, "$", "refund_storage_rejected", 500);
         }
         catch (SqliteException)
         {

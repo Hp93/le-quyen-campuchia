@@ -37,12 +37,30 @@ public sealed partial class Events
             """, row => (Id: row.GetInt64(0), Amount: row.GetInt64(1)), draft.Id)
             .ToDictionary(row => row.Id, row => row.Amount);
 
-        var open = ReadDues(tx, draft.Id, "PaymentEntryId IS NULL AND SupersededAt IS NULL")
-            .GroupBy(row => row.MemberId).ToDictionary(group => group.Key, group => group.Sum(row => row.Amount));
+        var openLines = ReadDues(tx, draft.Id, "PaymentEntryId IS NULL AND SupersededAt IS NULL");
+
+        var open = openLines.GroupBy(row => row.MemberId).ToDictionary(group => group.Key, group => group.Sum(row => row.Amount));
 
         if (shares.Keys.Union(receipts.Keys).Union(open.Keys).Any(member =>
             shares.GetValueOrDefault(member) - receipts.GetValueOrDefault(member) != open.GetValueOrDefault(member)))
             throw new InvalidOperationException("The current bill and outstanding dues do not reconcile.");
+
+        var allocations = tx.Query("""
+            SELECT d.MemberId, d.ExpenseId, SUM(d.Amount)
+            FROM MemberDues d JOIN PaymentEntries p ON p.EntryId = d.PaymentEntryId
+            WHERE d.EventId = @p0 AND p.ReversesEntryId IS NULL
+                AND NOT EXISTS (SELECT 1 FROM PaymentEntries r WHERE r.ReversesEntryId = p.EntryId)
+            GROUP BY d.MemberId, d.ExpenseId
+            """, row => (Key: (row.GetInt64(0), row.GetInt64(1)), Amount: row.GetInt64(2)), draft.Id)
+            .ToDictionary(row => row.Key, row => row.Amount);
+
+        var current = ExpenseShares(draft).ToDictionary(row => row.Key, row => row.Value);
+
+        var residuals = openLines.ToDictionary(row => (row.MemberId, row.ExpenseId), row => row.Amount);
+
+        if (current.Keys.Union(allocations.Keys).Union(residuals.Keys).Any(key =>
+            checked(current.GetValueOrDefault(key) - allocations.GetValueOrDefault(key)) != residuals.GetValueOrDefault(key)))
+            throw new InvalidOperationException("Expense shares and signed due allocations do not reconcile.");
     }
 
     private static object[] ReceiptBreakdown(SqliteTransaction tx, long eventId, long receiptId) =>
@@ -72,8 +90,14 @@ public sealed partial class Events
         var after = ExpenseAt(tx, line.ExpenseId, line.MemberId, bounds.Last);
 
         var deletion = after is null ? tx.Number("""
-            SELECT max(JournalId) FROM ExpenseJournal
-            WHERE ExpenseId = @p0 AND JournalId <= @p1 AND JournalActionType = 'Delete'
+            SELECT min(j.JournalId)
+            FROM ExpenseJournal d JOIN (
+                SELECT ActionId, JournalId FROM ExpenseJournal
+                UNION ALL SELECT ActionId, JournalId FROM ExpenseMemberJournal
+                UNION ALL SELECT ActionId, JournalId FROM MemberJournal
+                UNION ALL SELECT ActionId, JournalId FROM MemberDuesJournal
+            ) j ON j.ActionId = d.ActionId
+            WHERE d.ExpenseId = @p0 AND d.JournalId <= @p1 AND d.JournalActionType = 'Delete'
             """, line.ExpenseId, bounds.Last) : null;
 
         var lastKnown = before is null && deletion.HasValue
