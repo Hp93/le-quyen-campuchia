@@ -24,17 +24,17 @@ Build the image on your Windows workstation and import it into Container Manager
 
    ```powershell
    cd C:\Development\le-quyen-campuchia
-   .\build-release.ps1
+   .\scripts\build-release.ps1
    ```
 
    For an `aarch64` NAS, run the following instead.
 
    ```powershell
    cd C:\Development\le-quyen-campuchia
-   .\build-release.ps1 -Platform linux/arm64
+   .\scripts\build-release.ps1 -Platform linux/arm64
    ```
 
-   If PowerShell blocks scripts, run `powershell -ExecutionPolicy Bypass -File .\build-release.ps1` in the same directory. Add `-Platform linux/arm64` for an ARM NAS. This setting applies only to that PowerShell process.
+   If PowerShell blocks scripts, run `powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1` from the repository root. Add `-Platform linux/arm64` for an ARM NAS. This setting applies only to that PowerShell process.
 
 2. Check the displayed platform matches your NAS and record the image tag and numeric user for step 3. The current image uses UID `1654`. Sign in to DSM and open **Container Manager → Image → Action → Import → Add from file**. Upload the displayed `.tar` file and wait for the image and tag to appear. Keep the archive for recovery. [Synology image import](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_image)
 
@@ -128,9 +128,9 @@ In Cloudflare, open **Networking → Tunnels**, select your tunnel and add or ed
    sudo docker compose -p campuchia up -d --force-recreate
    ```
 
-## 5. Optional SePay Test setup
+## 5. Optional SePay setup
 
-The host can use private events and manual payments before setting up SePay. Sharing an event with outstanding payments requires usable Test QR requests in this release. Keep real-money QR collection out of this rollout. [Payment QR acceptance criteria](E07/acceptance.md) · [Release checks](EPICS.md#release-checks)
+The host can use private events and manual payments before setting up SePay. To publish an event with outstanding payments, verify the recipient, API access and webhook delivery for the selected environment. Test issues labeled sandbox QRs. Live issues real-money VietQRs and can confirm matching transfers automatically. The Live release requires database definitions that allow both environments in `PaymentRequests`, `BankReceipts` and `ReconciliationRuns`. An existing Test-only database needs an explicit data plan before upgrading. [Database schema](database-schema.md) · [Release checks](EPICS.md#release-checks)
 
 1. In a private folder on a machine with OpenSSL, run these commands to create a self-signed RSA certificate and package it with its private key as `receiving.pfx`. The first command prompts for a private-key passphrase. The second asks for that passphrase and then for a new PFX export password. Use the export password in step 3.
 
@@ -169,6 +169,8 @@ The host can use private events and manual payments before setting up SePay. Sha
 
 4. In SePay Test mode, select the sandbox personal TPBank account and create a direct URL webhook for incoming transfers using JSON and HMAC-SHA256. Use `https://campuchia.example.com/api/webhooks/sepay/test` and leave payment-code filters off for the diagnostic. In Campuchia, enter the sandbox recipient, Test API token and the webhook's signing secret under **Tài khoản → Tài khoản nhận tiền → Thử nghiệm**. [SePay webhook setup](https://developer.sepay.vn/en/sepay-webhooks/tao-webhook)
 5. Run **Kiểm tra tài khoản** and **Kiểm tra SePay**. Simulate a Test transfer of 1,000 ₫ with the current **Sao chép mã thử** code as the entire memo. Require HTTP 200 in SePay's delivery log and **Đã nhận và xác thực** in Campuchia. Then open a Test QR on a shared test bill, simulate its exact amount and memo, and check that the friend view and host payment history show one confirmation. [Local sandbox simulation command](../README.md#forward-a-signed-test-notification)
+
+For Live, select **Chính thức**, save the Live recipient and credentials, and configure the incoming HMAC-SHA256 webhook at `/api/webhooks/sepay/live` on your public origin. Configure SePay to recognize `CPC` followed by nine alphanumeric characters so the notification includes the payment code. Verify the Live profile before publishing. The Live delivery check accepts any positive amount with the current probe code as the entire memo. A QR payment still requires the exact balance and its own payment code for automatic settlement. [SePay payment code configuration](https://developer.sepay.vn/en/sepay-webhooks/cau-hinh-ma-thanh-toan)
 
 ## 6. Back up, upgrade and recover
 

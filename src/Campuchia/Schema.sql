@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS PaymentRequests (
     Reference TEXT NOT NULL UNIQUE CHECK (length(Reference) = 12 AND Reference NOT GLOB '*[^A-Z0-9]*'
         AND substr(Reference,1,3) = 'CPC' AND substr(Reference,8,3) <> '000' AND substr(Reference,11,2) <> '00'),
     Amount INTEGER NOT NULL CHECK (Amount BETWEEN 1 AND 9999999999999),
-    Environment TEXT NOT NULL CHECK (Environment = 'test'),
+    Environment TEXT NOT NULL CHECK (Environment IN ('test','live')),
     DestinationVersion INTEGER NOT NULL CHECK (DestinationVersion > 0),
     Bank TEXT NOT NULL CHECK (Bank = 'TPBank'),
     AccountNumber TEXT NOT NULL CHECK (length(AccountNumber) BETWEEN 6 AND 20 AND AccountNumber NOT GLOB '*[^0-9]*'),
@@ -249,7 +249,7 @@ CREATE INDEX IF NOT EXISTS MemberDuesJournalBySource ON MemberDuesJournal(DueId,
 CREATE TABLE IF NOT EXISTS ReconciliationRuns (
     RunId INTEGER PRIMARY KEY,
     AccountId INTEGER NOT NULL,
-    Environment TEXT NOT NULL CHECK (Environment = 'test'),
+    Environment TEXT NOT NULL CHECK (Environment IN ('test','live')),
     BankAccountUuid TEXT,
     Trigger TEXT NOT NULL CHECK (Trigger IN ('startup','scheduled','retry','verified')),
     StartedAt TEXT NOT NULL,
@@ -281,7 +281,7 @@ ON ReconciliationRuns(AccountId, Environment) WHERE Status = 'running';
 CREATE TABLE IF NOT EXISTS BankReceipts (
     ReceiptId INTEGER PRIMARY KEY,
     RequestId INTEGER NOT NULL UNIQUE REFERENCES PaymentRequests(RequestId),
-    Environment TEXT NOT NULL CHECK (Environment = 'test'),
+    Environment TEXT NOT NULL CHECK (Environment IN ('test','live')),
     WebhookTransactionId INTEGER CHECK (WebhookTransactionId > 0),
     ApiTransactionId TEXT CHECK (length(ApiTransactionId) = 36),
     Amount INTEGER NOT NULL CHECK (Amount > 0),

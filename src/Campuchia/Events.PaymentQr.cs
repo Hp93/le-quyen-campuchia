@@ -37,7 +37,7 @@ public sealed partial class Events
 
         try
         {
-            png = VietQr.Render(payment.AccountNumber, payment.Amount, payment.Reference);
+            png = VietQr.Render(payment.AccountNumber, payment.Amount, payment.Reference, payment.Environment == "test");
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException)
         {
@@ -117,10 +117,10 @@ public sealed partial class Events
             tx.Execute("""
                 INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
                     DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
-                VALUES (@p0,@p1,@p2,@p3,@p4,'test',@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
+                VALUES (@p0,@p1,@p2,@p3,@p4,@p11,@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
                 """, eventId, memberId, offer.Version, offer.Payment.Reference, member.DueVnd, destination.Version,
                 destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
-                destination.BankAccountUuid, draft.CollectionCycle);
+                destination.BankAccountUuid, draft.CollectionCycle, destination.Environment);
 
         tx.Commit();
 
@@ -164,10 +164,10 @@ public sealed partial class Events
     private QrOffer? Offer(SqliteTransaction tx, Draft draft, long memberId, FriendMember member, QrDestination destination)
     {
         var latest = tx.Query("""
-            SELECT Version,Reference,Amount,DestinationVersion,AccountNumber,Beneficiary,ClosedAt,BankAccountUuid
+            SELECT Version,Reference,Amount,DestinationVersion,AccountNumber,Beneficiary,ClosedAt,BankAccountUuid,Environment
             FROM PaymentRequests WHERE EventId=@p0 AND MemberId=@p1 ORDER BY Version DESC LIMIT 1
             """, row => new IssuedQr(row.GetInt32(0), row.GetString(1), row.GetInt64(2),
-                new QrDestination(row.GetInt64(3), row.GetString(4), row.GetString(5), row.GetString(7)), row.IsDBNull(6)),
+                new QrDestination(row.GetInt64(3), row.GetString(4), row.GetString(5), row.GetString(7), row.GetString(8)), row.IsDBNull(6)),
             draft.Id, memberId).SingleOrDefault();
 
         var issued = latest is { Open: true };
@@ -191,7 +191,7 @@ public sealed partial class Events
         var key = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(identity)));
 
         return new(version, issued, new(key, member.Code, member.Name, member.DueVnd, "TPBank",
-            destination.Beneficiary, destination.AccountNumber, reference, "test"));
+            destination.Beneficiary, destination.AccountNumber, reference, destination.Environment));
     }
 
     private void CloseInvalidRequests(SqliteTransaction tx, Draft draft, FriendView view)

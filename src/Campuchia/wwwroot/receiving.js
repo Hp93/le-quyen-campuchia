@@ -121,14 +121,13 @@ export function setupReceiving(request) {
       ? "Trong SePay, mô phỏng tiền vào 1.000 ₫ trên tài khoản thử nghiệm với đúng mã bên dưới."
       : "Dùng giao dịch kiểm tra đã được chủ tài khoản chấp thuận. Chuyển số tiền dương mà ngân hàng cho phép và chỉ ghi mã bên dưới trong nội dung chuyển khoản.";
     byId("receiving-ready").textContent = state.verified
-      ? test ? "Đã xác minh · Có thể chia sẻ với mã QR thử nghiệm" : "Đã xác minh · Chia sẻ dùng tài khoản thử nghiệm"
+      ? test ? "Đã xác minh · Có thể chia sẻ với mã QR thử nghiệm" : "Đã xác minh · Có thể chia sẻ với mã QR chính thức"
       : "Chưa xác minh đầy đủ";
     const check = state.reconciliation;
     const date = check?.checkedThrough && new Intl.DateTimeFormat("vi-VN", {
       dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh"
     }).format(new Date(check.checkedThrough));
     const reconciliation = byId("receiving-reconciliation");
-    reconciliation.hidden = !test;
     reconciliation.textContent = "Đối soát giao dịch · " + (check?.status === "running" ? "Đang kiểm tra"
       : check?.reason === "api_access_denied" || check?.reason === "account_unavailable" ? "Cần kiểm tra tài khoản"
       : check?.status === "failed" || check?.status === "interrupted" ? "Sẽ thử lại"
@@ -194,7 +193,7 @@ export function setupReceiving(request) {
   function poll() {
     if (dialog.open && !document.hidden && !summary.hidden && !busy) {
       countdown();
-      if (state?.webhook.state === "pending" || state?.environment === "test") action();
+      if (state) action();
     }
   }
 

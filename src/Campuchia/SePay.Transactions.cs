@@ -7,7 +7,7 @@ namespace Campuchia;
 
 public sealed partial class SePay
 {
-    internal async Task<TransactionPage> ReadTransactions(string token, string account, DateTimeOffset from,
+    internal async Task<TransactionPage> ReadTransactions(string environment, string token, string account, DateTimeOffset from,
         DateTimeOffset to, int page, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -18,8 +18,10 @@ public sealed partial class SePay
 
         var end = QueryTime(to);
 
+        var host = environment == "test" ? "userapi-sandbox.sepay.vn" : "userapi.sepay.vn";
+
         using var request = new HttpRequestMessage(HttpMethod.Get,
-            $"https://userapi-sandbox.sepay.vn/v2/transactions?bank_account_id={account}&transfer_type=in" +
+            $"https://{host}/v2/transactions?bank_account_id={account}&transfer_type=in" +
             $"&transaction_date_from={start}&transaction_date_to={end}&transaction_date_sort=asc&per_page=100&page={page}");
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

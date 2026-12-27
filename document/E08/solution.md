@@ -4,6 +4,8 @@
 
 [Acceptance criteria](acceptance.md) · [Schema proposal](../database-schema.md#e08-schema-changes) · [Delivery plan](../EPICS.md#e08--confirm-incoming-transfers-automatically) · [Original payment rules](../Bill-Sharing-Spec-v0.2.md#6-tpbank-vietqr-and-sepay)
 
+The Test-only scope below describes the original E08 rollout. The current implementation processes signed payment notifications and reconciles issued requests in the active environment, with separate account credentials and checkpoints for Test and Live. See the [deployment guide](../deploy-synology.md#5-optional-sepay-setup) for Live setup.
+
 ## Review example
 
 Lan owes **310.000 ₫** across three expenses. Minh owes the same amount. An owes **150.000 ₫**. Lan’s issued message is `CPCTAP100101`.

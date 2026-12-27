@@ -7,15 +7,19 @@ namespace Campuchia.IntegrationTests;
 public sealed partial class PrivateEventTests
 {
     [Theory]
-    [InlineData(0, true)]
-    [InlineData(-1, false)]
-    public async Task BoundsStartupRecoveryAndIgnoresTheSameRequestAcrossSources(int cutoffOffset, bool expectedPaid)
+    [InlineData(0, true, "test")]
+    [InlineData(-1, false, "test")]
+    [InlineData(0, true, "live")]
+    public async Task BoundsStartupRecoveryAndIgnoresTheSameRequestAcrossSources(int cutoffOffset, bool expectedPaid, string environment)
     {
-        using var bank = new TransactionBank();
+        using var bank = new TransactionBank { Host = environment == "test" ? "userapi-sandbox.sepay.vn" : "userapi.sepay.vn" };
 
         var clock = new ReconciliationClock();
 
-        await using var host = new TestHost { SePayHandler = bank, ReceivingClock = clock };
+        await using var host = new TestHost
+        {
+            SePayHandler = bank, ReceivingClock = clock, SePayPublicOrigin = environment == "live" ? "https://campuchia.example" : null
+        };
 
         await host.InitializeAsync();
 
@@ -23,7 +27,7 @@ public sealed partial class PrivateEventTests
 
         using var guest = host.CreateClient();
 
-        var draft = await PublishBankEvent(owner, guest);
+        var draft = await PublishBankEvent(owner, guest, environment);
 
         await OpenQr(guest, "001", (await SharedQr(guest)).Members[1].QrKey!);
 
@@ -63,7 +67,8 @@ public sealed partial class PrivateEventTests
 
         if (expectedPaid)
             Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(reopened, "CPCTAP100101", "fixture-hmac",
-                amount: 310000, extractedCode: "CPCTAP100101", transactionId: 81001, booked: bank.BookedAt, time: clock.Now));
+                amount: 310000, extractedCode: "CPCTAP100101", transactionId: 81001, booked: bank.BookedAt,
+                time: clock.Now, environment: environment));
 
         using var db = host.OpenDatabase();
 
@@ -202,16 +207,16 @@ public sealed partial class PrivateEventTests
     }
 
 
-    private static async Task<Draft> PublishBankEvent(HttpClient owner, HttpClient guest)
+    private static async Task<Draft> PublishBankEvent(HttpClient owner, HttpClient guest, string environment = "test")
     {
-        var revision = await ReceivingTests.Configure(owner, "0012345678", "NGUYỄN VĂN AN", "fixture-bearer", "fixture-hmac");
+        var revision = await ReceivingTests.Configure(owner, "0012345678", "NGUYỄN VĂN AN", "fixture-bearer", "fixture-hmac", environment);
 
-        await ReceivingTests.Post(owner, "/checks/recipient", ReceivingTests.Input(revision));
+        await ReceivingTests.Post(owner, "/checks/recipient", ReceivingTests.Input(revision, environment));
 
-        var pending = await ReceivingTests.Post(owner, "/checks/sepay", ReceivingTests.Input(revision));
+        var pending = await ReceivingTests.Post(owner, "/checks/sepay", ReceivingTests.Input(revision, environment));
 
         Assert.Equal(HttpStatusCode.OK,
-            await ReceivingTests.Deliver(guest, (string)pending["webhook"]!["code"]!, "fixture-hmac"));
+            await ReceivingTests.Deliver(guest, (string)pending["webhook"]!["code"]!, "fixture-hmac", environment: environment));
 
         var draft = await Create(owner, NewEvent("TAP1"));
 
@@ -302,6 +307,8 @@ public sealed partial class PrivateEventTests
         {
             if (request.RequestUri!.AbsolutePath != "/v2/transactions")
                 return base.SendAsync(request, cancellationToken);
+
+            Assert.Equal(Host, request.RequestUri.Host);
 
             Query = request.RequestUri.Query;
 

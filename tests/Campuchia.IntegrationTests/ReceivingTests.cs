@@ -367,11 +367,14 @@ public sealed class ReceivingTests
         Assert.True((bool)(await Settings(owner))["verified"]!);
     }
 
-    internal static async Task<long> Configure(HttpClient owner, string number, string holder, string token, string secret)
+    internal static async Task<long> Configure(HttpClient owner, string number, string holder, string token, string secret,
+        string environment = "test")
     {
-        var saved = await Post(owner, "/recipient", new { revision = 0, environment = "test", beneficiary = holder, accountNumber = number });
+        var revision = environment == "test" ? 0 : (long)(await Post(owner, "/sepay", Input(0, environment)))["revision"]!;
 
-        saved = await Post(owner, "/sepay", new { revision = (long)saved["revision"]!, environment = "test", apiToken = token, webhookSecret = secret });
+        var saved = await Post(owner, "/recipient", new { revision, environment, beneficiary = holder, accountNumber = number });
+
+        saved = await Post(owner, "/sepay", new { revision = (long)saved["revision"]!, environment, apiToken = token, webhookSecret = secret });
 
         return (long)saved["revision"]!;
     }
@@ -425,7 +428,7 @@ public sealed class ReceivingTests
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
 
-    internal static object Input(long revision) => new { revision, environment = "test" };
+    internal static object Input(long revision, string environment = "test") => new { revision, environment };
 
     internal static string? State(JsonObject settings, string check) => (string?)settings[check]!["state"];
 

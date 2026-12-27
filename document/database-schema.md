@@ -263,7 +263,7 @@ For every member and expense, compare signed open dues with current shares less 
 
 ## PaymentRequests
 
-Each row records one [issued E07 Test VietQR](E07/solution.md#request-identity-and-storage). The first successful explicit open saves the row. Listing a bill, showing an offer, checking status or downloading an existing image creates no row. Reopening an unchanged request returns its original details.
+Each row records one [issued VietQR](E07/solution.md#request-identity-and-storage). The first successful explicit open saves the row. Listing a bill, showing an offer, checking status or downloading an existing image creates no row. Reopening an unchanged request returns its original details.
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
@@ -272,7 +272,7 @@ Each row records one [issued E07 Test VietQR](E07/solution.md#request-identity-a
 | `Version` | INTEGER | 1–1,295, encoded as two base-36 digits from `01` to `ZZ`. UNIQUE `(EventId, MemberId, Version)`. |
 | `Reference` | TEXT | Globally unique 12-character uppercase ASCII alphanumeric message beginning with `CPC`, with nonzero member and version segments. The application composes the event, member and version, for example `CPCTAP100101`. |
 | `Amount` | INTEGER | Exact outstanding whole VND from 1 to 9,999,999,999,999. |
-| `Environment`, `DestinationVersion` | TEXT, INTEGER | `test` and a positive version of the verified destination at issuance. |
+| `Environment`, `DestinationVersion` | TEXT, INTEGER | `test` or `live` and a positive version of the verified destination at issuance. |
 | `Bank`, `AccountNumber`, `Beneficiary` | TEXT | Immutable snapshot of `TPBank`, 6–20 digits preserving leading zeros and a name of 1–60 characters. |
 | `IssuedAt` | TEXT | UTC issuance timestamp. |
 | `ClosedAt`, `CloseReason` | TEXT, nullable pair | Both null while open. Close once with a UTC time and `paid`, `balance_changed`, `member_removed`, `destination_changed` or `review`. |
@@ -288,7 +288,7 @@ The unique partial index `OpenPaymentRequest` covers `(EventId, MemberId) WHERE 
 | Table | Definition | Invariant |
 | --- | --- | --- |
 | `Events` | Add nullable UTC TEXT `CompletedAt` and positive INTEGER `CollectionCycle` default 1. Null completion time means running. Increment the cycle only on reopen. | Only an owner command sets or clears `CompletedAt`. Keep `ShareStatus` independent. Closing or reopening increments `Revision` and changes `UpdatedAt`. No due, payment or review determines completion. |
-| `ReceivingProfiles` | Add nullable TEXT `BankAccountUuid` from the verified SePay account. | Clear on destination change. Require a verified UUID before issuing new Test requests. |
+| `ReceivingProfiles` | Add nullable TEXT `BankAccountUuid` from the verified SePay account. | Clear on destination change. Require a verified UUID before issuing new requests. |
 | `PaymentRequests` | Add required TEXT `BankAccountUuid` and positive INTEGER `CollectionCycle` to the snapshot. Allow `event_done` as a closure reason. Add UNIQUE `(EventId, MemberId, RequestId)`. | Closing an event retires all its open requests in the same transaction. Reopening never clears `ClosedAt`. An unpaid member needs a fresh version on next open. |
 | `PaymentEntries` | Add nullable UNIQUE INTEGER `RequestId` and a composite foreign key `(EventId, MemberId, RequestId)` to `PaymentRequests`. | A positive settlement closes at most one issued request. Set the link for an automatic payment or a manual payment closing an issued request. No request is required for ordinary manual settlement. Refunds and reversals leave it null. Never reuse the original link after reversal. |
 | `PaymentEntries` | Extend `Method` with `sepay`. Make `ActorAccountId` nullable only for `sepay` and require it for manual methods. | Require system entries to be positive, request-linked, unreversed originals with a system reason, null actor and null manual reference. Keep the existing action UUID, journal and payment time rules. Reject manual reversal of a system payment. |
@@ -301,7 +301,7 @@ One private source record for an automatic settlement or the first actionable ex
 | --- | --- | --- |
 | `ReceiptId` | INTEGER | Primary key. |
 | `RequestId` | INTEGER | Required unique foreign key to `PaymentRequests`. The request identifies the event, member, owner and immutable destination. |
-| `Environment` | TEXT | Test only. Both table definitions restrict the environment to Test. |
+| `Environment` | TEXT | `test` or `live`, matching the issued request. |
 | `WebhookTransactionId` | INTEGER, nullable | Positive transaction ID from a signed webhook. Unique with `Environment`. |
 | `ApiTransactionId` | TEXT, nullable | Canonical transaction UUID from the transaction API. Unique with `Environment`. Exactly one of the two provider IDs is populated. Keep the first accepted source. |
 | `Amount` | INTEGER | Positive whole VND actually reported. A credit requires the exact positive sum of open dues. |
@@ -314,12 +314,12 @@ For `credited`, require one `sepay` entry with the same request and amount at co
 
 ### ReconciliationRuns
 
-Persist one row per attempted check for a configured owner and Test profile, including failed, interrupted, empty and skipped runs. This table also supplies the checkpoint. No separate mutable cursor is needed.
+Persist one row per attempted check for a configured owner and the selected receiving profile, including failed, interrupted, empty and skipped runs. This table also supplies the checkpoint. No separate mutable cursor is needed.
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
 | `RunId` | INTEGER | Primary key. |
-| `AccountId`, `Environment` | INTEGER, TEXT | Composite foreign key to `ReceivingProfiles`. Scope by owner and Test environment. |
+| `AccountId`, `Environment` | INTEGER, TEXT | Composite foreign key to `ReceivingProfiles`. Scope by owner and environment. |
 | `BankAccountUuid` | TEXT, nullable | Snapshot of the account being scanned. Required for a scan. May be absent for an unconfigured skip. |
 | `Trigger` | TEXT | `startup`, `scheduled`, `retry` or `verified`. |
 | `StartedAt`, `CompletedAt` | TEXT, second nullable | UTC start and terminal time. Only `running` has no completion time. |

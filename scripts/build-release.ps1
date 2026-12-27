@@ -5,7 +5,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-Push-Location $PSScriptRoot
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $repositoryRoot
 try {
     $changes = git status --porcelain
     if ($LASTEXITCODE -ne 0) { throw 'Cannot check the Git repository.' }

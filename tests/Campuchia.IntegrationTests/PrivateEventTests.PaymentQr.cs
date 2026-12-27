@@ -6,6 +6,112 @@ namespace Campuchia.IntegrationTests;
 
 public sealed partial class PrivateEventTests
 {
+    [Theory]
+    [InlineData(60000, "paid", "credited")]
+    [InlineData(50000, "review", "underpaid")]
+    public async Task PublishesPayableEventWithVerifiedLiveAccount(int amount, string status, string decision)
+    {
+        const string environment = "live";
+
+        const string secret = "fixture-hmac";
+
+        using var provider = new ReceivingTests.BankHandler { Host = "userapi.sepay.vn" };
+
+        await using var host = new TestHost { SePayHandler = provider, SePayPublicOrigin = "https://campuchia.example" };
+
+        await host.InitializeAsync();
+
+        using var owner = await ReceivingTests.Owner(host);
+
+        using var guest = host.CreateClient();
+
+        var revision = await ReceivingTests.Configure(owner, "0012345678", "NGUYỄN VĂN AN", "fixture-bearer", secret, environment);
+
+        var check = ReceivingTests.Input(revision, environment);
+
+        var draft = await Create(owner, NewEvent("LIV1"));
+
+        draft = await Change(owner, draft, new { revision = draft.Revision, kind = "addMember", name = "Lan" });
+
+        draft = await AddExpense(owner, draft, "Bữa trưa", 120000, draft.Bill.Members.Select(member => member.Id).ToArray());
+
+        var sharing = $"{Events}/{draft.Id}/sharing";
+
+        using var unverified = await owner.PostAsJsonAsync(sharing, new SharingChange("draft", "on"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, unverified.StatusCode);
+
+        await ReceivingTests.Post(owner, "/checks/recipient", check);
+
+        var pending = await ReceivingTests.Post(owner, "/checks/sepay", check);
+
+        Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, (string)pending["webhook"]!["code"]!,
+            secret, amount: 5000, environment: environment));
+
+        Assert.True((bool)(await ReceivingTests.Settings(owner))["verified"]!);
+
+        using var published = await owner.PostAsJsonAsync(sharing, new SharingChange("draft", "on"));
+
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        var view = await guest.GetFromJsonAsync<FriendView>("/api/shared/LIV1");
+
+        var friend = Assert.Single(view!.Members, member => !member.IsHost);
+
+        Assert.Equal(60000, friend.DueVnd);
+
+        Assert.NotNull(friend.QrKey);
+
+        using var qr = await QrRequest(guest, friend.Code, "open", friend.QrKey, shareCode: "LIV1");
+
+        qr.EnsureSuccessStatusCode();
+
+        var payment = (await qr.Content.ReadFromJsonAsync<JsonObject>())!;
+
+        Assert.Equal("live", (string?)payment["environment"]);
+
+        Assert.Equal("0012345678", (string?)payment["accountNumber"]);
+
+        var reference = (string)payment["reference"]!;
+
+        using var image = await QrRequest(guest, friend.Code, "image", friend.QrKey, shareCode: "LIV1");
+
+        image.EnsureSuccessStatusCode();
+
+        var png = await image.Content.ReadAsByteArrayAsync();
+
+        Assert.Equal(png.AsSpan(16, 4).ToArray(), png.AsSpan(20, 4).ToArray());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await ReceivingTests.Deliver(guest, reference, secret,
+            amount: 60000, extractedCode: reference));
+
+        Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, reference, secret,
+            amount: 70000, extractedCode: reference, transactionId: 81000, environment: environment));
+
+        for (var attempt = 0; attempt < 2; attempt++)
+            Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, reference, secret,
+                amount: amount, extractedCode: reference, transactionId: 81001, environment: environment));
+
+        view = await guest.GetFromJsonAsync<FriendView>("/api/shared/LIV1");
+
+        Assert.Equal(status, Assert.Single(view!.Members, member => !member.IsHost).Status);
+
+        using var db = host.OpenDatabase();
+
+        using var count = db.CreateCommand();
+
+        count.CommandText = "SELECT Environment || ':' || Decision FROM BankReceipts";
+
+        using var receipts = count.ExecuteReader();
+
+        Assert.True(receipts.Read());
+
+        Assert.Equal("live:" + decision, receipts.GetString(0));
+
+        Assert.False(receipts.Read());
+    }
+
+
     [Fact]
     public async Task IssuesOneRequestPerOfferAndRetiresItWhenTheBalanceOrDestinationChanges()
     {
@@ -197,10 +303,10 @@ public sealed partial class PrivateEventTests
     }
 
     private static async Task<HttpResponseMessage> QrRequest(HttpClient guest, string member, string action, string key,
-        string? chunkedBody = null)
+        string? chunkedBody = null, string shareCode = "TAP1")
     {
         using var request = new HttpRequestMessage(action == "open" ? HttpMethod.Post : HttpMethod.Get,
-            $"/api/shared/TAP1/members/{member}/qr/{action}");
+            $"/api/shared/{shareCode}/members/{member}/qr/{action}");
 
         request.Headers.Add("X-QR-Key", key);
 

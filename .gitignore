@@ -34,3 +34,6 @@ coverage.opencover.xml
 __pycache__/
 *.py[cod]
 .venv/
+/scripts/receiving.crt
+/scripts/receiving.key
+/scripts/receiving.pfx

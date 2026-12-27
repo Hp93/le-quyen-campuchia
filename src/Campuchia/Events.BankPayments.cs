@@ -15,7 +15,7 @@ internal enum BankDecision { Ignored, Credited, Review }
 
 public sealed partial class Events
 {
-    internal (BankDecision Decision, long? EventId) ApplyBankPayment(SqliteTransaction tx, long owner,
+    internal (BankDecision Decision, long? EventId) ApplyBankPayment(SqliteTransaction tx, long owner, string environment,
         BankObservation payment, long? runId = null)
     {
         if (payment.Direction != "in" || payment.VirtualAccount || payment.Amount <= 0 ||
@@ -30,12 +30,12 @@ public sealed partial class Events
             JOIN ReceivingSettings s ON s.AccountId=e.AccountId
             JOIN ReceivingProfiles p ON p.AccountId=s.AccountId AND p.Environment=s.Environment
             WHERE q.Reference=@p0 AND e.AccountId=@p1 AND e.CompletedAt IS NULL AND e.ShareStatus<>'draft'
-                AND e.CollectionCycle=q.CollectionCycle AND m.Archived=0 AND s.Environment='test'
+                AND e.CollectionCycle=q.CollectionCycle AND m.Archived=0 AND s.Environment=@p3 AND q.Environment=@p3
                 AND q.AccountNumber=@p2 AND p.AccountNumber=@p2 AND p.BankAccountUuid=q.BankAccountUuid
                 AND (q.CloseReason IS NULL OR q.CloseReason IN ('balance_changed','destination_changed'))
             """, row => (Id: row.GetInt64(0), Event: row.GetInt64(1), Member: row.GetInt64(2), Amount: row.GetInt64(3),
                 Issued: row.GetString(4), Closed: !row.IsDBNull(5), Version: row.GetInt64(6)), payment.Code!, owner,
-                (object?)payment.Number ?? DBNull.Value).SingleOrDefault();
+                (object?)payment.Number ?? DBNull.Value, environment).SingleOrDefault();
 
         if (request.Id == 0 || booked.ToUnixTimeSeconds() <
             DateTimeOffset.Parse(request.Issued, CultureInfo.InvariantCulture).ToUnixTimeSeconds())
@@ -74,11 +74,11 @@ public sealed partial class Events
         var receipt = tx.Number("""
             INSERT INTO BankReceipts (RequestId,Environment,WebhookTransactionId,ApiTransactionId,Amount,PaidAt,
                 ReceivedAt,ReferenceCode,Decision,RunId)
-            VALUES (@p0,'test',@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8)
+            VALUES (@p0,@p9,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8)
             ON CONFLICT DO NOTHING RETURNING ReceiptId
             """, request.Id, (object?)payment.WebhookId ?? DBNull.Value, (object?)payment.ApiId ?? DBNull.Value,
                 payment.Amount, paidAt, now, reference is { Length: > 0 and <= 60 } && !reference.Any(char.IsControl)
-                    ? reference : DBNull.Value, decision, (object?)runId ?? DBNull.Value);
+                    ? reference : DBNull.Value, decision, (object?)runId ?? DBNull.Value, environment);
 
         if (receipt is null)
             return (BankDecision.Ignored, null);
