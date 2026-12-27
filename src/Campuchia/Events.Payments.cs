@@ -243,6 +243,8 @@ public sealed partial class Events
 
         VerifyDues(tx, current);
 
+        CloseInvalidRequests(tx, current, current.View!);
+
         var result = PaymentSaved(entryId, current, tx);
 
         tx.Commit();

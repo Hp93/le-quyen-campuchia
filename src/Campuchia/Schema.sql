@@ -110,6 +110,29 @@ CREATE TABLE IF NOT EXISTS ExpenseMembers (
 
 CREATE UNIQUE INDEX IF NOT EXISTS MembersByEventAndId ON Members(EventId, MemberId);
 
+CREATE TABLE IF NOT EXISTS PaymentRequests (
+    RequestId INTEGER PRIMARY KEY,
+    EventId INTEGER NOT NULL,
+    MemberId INTEGER NOT NULL,
+    Version INTEGER NOT NULL CHECK (Version BETWEEN 1 AND 1295),
+    Reference TEXT NOT NULL UNIQUE CHECK (length(Reference) = 12 AND Reference NOT GLOB '*[^A-Z0-9]*'
+        AND substr(Reference,1,3) = 'CPC' AND substr(Reference,8,3) <> '000' AND substr(Reference,11,2) <> '00'),
+    Amount INTEGER NOT NULL CHECK (Amount BETWEEN 1 AND 9999999999999),
+    Environment TEXT NOT NULL CHECK (Environment = 'test'),
+    DestinationVersion INTEGER NOT NULL CHECK (DestinationVersion > 0),
+    Bank TEXT NOT NULL CHECK (Bank = 'TPBank'),
+    AccountNumber TEXT NOT NULL CHECK (length(AccountNumber) BETWEEN 6 AND 20 AND AccountNumber NOT GLOB '*[^0-9]*'),
+    Beneficiary TEXT NOT NULL CHECK (length(Beneficiary) BETWEEN 1 AND 60),
+    IssuedAt TEXT NOT NULL,
+    ClosedAt TEXT,
+    CloseReason TEXT CHECK (CloseReason IN ('paid','balance_changed','member_removed','destination_changed','review')),
+    CHECK ((ClosedAt IS NULL) = (CloseReason IS NULL)),
+    UNIQUE (EventId, MemberId, Version),
+    FOREIGN KEY (EventId, MemberId) REFERENCES Members(EventId, MemberId)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS OpenPaymentRequest ON PaymentRequests(EventId, MemberId) WHERE ClosedAt IS NULL;
+
 CREATE TABLE IF NOT EXISTS PaymentEntries (
     EntryId INTEGER PRIMARY KEY AUTOINCREMENT CHECK (EntryId > 0),
     EventId INTEGER NOT NULL REFERENCES Events(EventId),

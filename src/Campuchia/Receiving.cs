@@ -7,7 +7,7 @@ using QRCoder;
 namespace Campuchia;
 
 public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay,
-    IConfiguration configuration, IWebHostEnvironment hosting, TimeProvider clock, ILogger<Receiving> logger)
+    IConfiguration configuration, IWebHostEnvironment hosting, TimeProvider clock, ILogger<Receiving> logger, ShareUpdates updates)
 {
     private static readonly string[] Modes = ["test", "live"];
 
@@ -146,9 +146,15 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                 owner, profile.Environment, revision);
         }
 
+        if (destinationChanged)
+            tx.Execute("""
+                UPDATE PaymentRequests SET ClosedAt=@p1, CloseReason='destination_changed'
+                WHERE ClosedAt IS NULL AND EventId IN (SELECT EventId FROM Events WHERE AccountId=@p0)
+                """, owner, Database.Timestamp(clock.GetUtcNow().UtcDateTime));
+
         var snapshot = Snapshot(tx, owner);
 
-        tx.Commit();
+        CommitAndNotify(tx, owner);
 
         return Results.Ok(snapshot);
     }
@@ -174,7 +180,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         var snapshot = Snapshot(tx, owner);
 
-        tx.Commit();
+        CommitAndNotify(tx, owner);
 
         return Results.Ok(snapshot);
     }
@@ -212,7 +218,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             if (api)
                 StartDelivery(tx, owner, request, profile);
 
-            tx.Commit();
+            CommitAndNotify(tx, owner);
         }
 
         var result = await sePay.Find(profile.Environment, token, profile.Number!, cancellation);
@@ -259,7 +265,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
             var snapshot = Snapshot(tx, owner);
 
-            tx.Commit();
+            CommitAndNotify(tx, owner);
 
             logger.Log(state is "failed" or "expired" ? LogLevel.Warning : LogLevel.Information,
                 "SePay receiving check {Check} in {Environment} ended as {State}. Reason {Reason}. AttemptId {AttemptId}. TraceId {TraceId}",
@@ -280,17 +286,28 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
         var owners = tx.Query("SELECT AccountId FROM Accounts WHERE Provider='Google' AND Email=@p0 COLLATE NOCASE",
             r => r.GetInt64(0), Db(email));
 
-        if (owners.Count != 1 || Settings(tx, owners[0]).Environment != environment || Target(environment).Url is null)
-            return Results.Unauthorized();
+        if (owners.Count != 1)
+            return RejectWebhook(environment, "owner_unavailable");
 
         var owner = owners[0];
+
+        if (Settings(tx, owner).Environment != environment)
+            return RejectWebhook(environment, "environment_inactive");
+
+        var target = Target(environment);
+
+        if (target.Url is null)
+            return RejectWebhook(environment, "callback_target_unconfigured");
 
         var profile = ReadProfile(tx, owner, environment);
 
         var secret = keys.Open(owner, environment, "webhook", profile.Secret);
 
-        if (secret is null || !ReceivingWebhook.Authentic(headers, body, secret, Now))
-            return Results.Unauthorized();
+        if (secret is null)
+            return RejectWebhook(environment, "webhook_secret_missing");
+
+        if (ReceivingWebhook.AuthenticationFailure(headers, body, secret, Now) is { } failure)
+            return RejectWebhook(environment, failure);
 
         var notification = ReceivingWebhook.Parse(body);
 
@@ -298,7 +315,9 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         var check = Checks(tx, owner, environment).GetValueOrDefault("webhook");
 
-        if (check is { State: "pending" } && check.Target == Target(environment).Identity &&
+        var changed = false;
+
+        if (check is { State: "pending" } && check.Target == target.Identity &&
             notification is { Id: > 0, Direction: "in", Amount: 1000 } && notification.Number == profile.Number &&
             string.Equals(notification.Bank, "TPBank", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrEmpty(memo) && (string.IsNullOrWhiteSpace(notification.Code) || notification.Code == memo))
@@ -308,15 +327,39 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                 WHERE AttemptId=@p0 AND Code=@p1 AND Deadline>@p3 AND SePayId IS NULL RETURNING 1
                 """, check.AttemptId, memo, notification.Id, Now);
 
-            if (accepted == 1)
+            changed = accepted == 1;
+
+            if (changed)
                 tx.Execute("""
                     UPDATE ReceivingChecks SET State='passed',FinishedAt=@p1 WHERE AttemptId=@p0
                     """, check.AttemptId, Now);
         }
 
-        tx.Commit();
+        if (changed)
+            CommitAndNotify(tx, owner);
+        else
+            tx.Commit();
 
         return Results.Ok(new { success = true });
+    }
+
+
+    private IResult RejectWebhook(string environment, string reason)
+    {
+        logger.LogWarning("SePay webhook returned HTTP 401 in {Environment}. Reason {Reason}.", environment, reason);
+
+        return Results.Unauthorized();
+    }
+
+    private void CommitAndNotify(SqliteTransaction tx, long owner)
+    {
+        var ids = tx.Query("SELECT EventId FROM Events WHERE AccountId=@p0 AND ShareStatus='on'",
+            row => row.GetInt64(0), owner);
+
+        tx.Commit();
+
+        foreach (var id in ids)
+            updates.Notify(id);
     }
 
 
@@ -365,7 +408,8 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             recipient,
             api,
             webhook,
-            verified = recipient.State == "passed" && api.State == "passed" && webhook.State == "passed"
+            verified = ReceivingReadiness.Passes(tx, owner, settings.Environment, settings.Revision,
+                tokenReadable, secretReadable, target.Identity)
         };
 
         CheckView View(string kind, string? missing)
@@ -456,7 +500,9 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
         }
     }
 
-    private DeliveryTarget Target(string mode)
+    private DeliveryTarget Target(string mode) => Target(configuration, hosting, mode);
+
+    internal static DeliveryTarget Target(IConfiguration configuration, IWebHostEnvironment hosting, string mode)
     {
         var publicOrigin = Origin(configuration["SePay:PublicOrigin"], loopback: false);
 
@@ -534,7 +580,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
     private sealed record Profile(string Environment, string? Beneficiary, string? Number, byte[]? Token, byte[]? Secret);
 
-    private sealed record DeliveryTarget(string Mode, string? Url)
+    internal sealed record DeliveryTarget(string Mode, string? Url)
     {
         public string? Identity => Url is null ? null : $"{Mode}|{Url}";
     }

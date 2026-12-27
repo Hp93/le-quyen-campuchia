@@ -63,9 +63,11 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 ## E07 · Issue a payment QR for one person
 
-**Deliver** viewable and downloadable VietQR requests using a verified destination, exact amount and fixed message. Any link holder can open an eligible QR. Fetch current data first. Block offline, revoked, settled, disputed or stale requests. Preserve unchanged requests and replace affected ones after a balance or destination change.
+**Deliver** viewable and downloadable VietQR requests using a verified destination, exact amount and fixed message. Any link holder can open an eligible QR. Fetch current data first. Block offline, revoked, settled, disputed or stale requests. Preserve unchanged requests and replace affected ones after a balance or destination change. Require a QR for every payable balance before enabling public access.
 
 **Test** with a verified sandbox recipient and two equal balances. Decode both QRs. Lan gets `CPCTAP100101`, Minh gets `CPCTAP100201`. Reopening preserves the code. Changing only Minh’s balance advances his code to `CPCTAP100202`. A manual confirmation closes the open QR. Keep this delivery in test mode.
+
+[Solution design](E07/solution.md) · [Acceptance criteria](E07/acceptance.md)
 
 ## E08 · Confirm incoming transfers automatically
 

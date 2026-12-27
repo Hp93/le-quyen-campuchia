@@ -23,14 +23,18 @@ public sealed record Draft(long Id, string Title, string Date, string Code, long
     public FriendView? View { get; init; }
     public OwnerDue[] OpenDues { get; init; } = [];
     public bool RequiresCorrectionPreview { get; init; }
+    public QrWarning[] QrWarnings { get; init; } = [];
+    public string? SharingBlock { get; init; }
 }
+
+public sealed record QrWarning(string MemberCode, string Name, string Code);
 
 public sealed record OwnerDue(string DueId, string MemberId, string MemberCode, long Amount, string Label);
 
 public sealed record SharingChange(string From, string To);
 
 public sealed partial class Events(Database database, ShareUpdates updates, SettlementReader settlements, JournalTime clock,
-    IDataProtectionProvider protection)
+    IDataProtectionProvider protection, ReceivingReadiness qrReadiness, TimeProvider utcClock, ILogger<Events> logger)
 {
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -215,6 +219,8 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         VerifyDues(tx, updated);
 
+        CloseInvalidRequests(tx, updated, View(tx, updated, includeLines: false));
+
         updated = OwnerState(tx, updated);
 
         if (proposed is not null && !SameFinancialView(proposed.View!, updated.View!))
@@ -257,14 +263,17 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
         if ((change.From, change.To) is not (("draft", "on") or ("on", "off") or ("off", "on")))
             throw new BillError("sharing", "invalid_sharing");
 
-        if (draft.ShareStatus == change.To)
-            return Results.Ok(new { shareStatus = change.To, path = "/s/" + draft.Code });
-
-        if (draft.ShareStatus != change.From)
+        if (draft.ShareStatus != change.To && draft.ShareStatus != change.From)
             return Results.Conflict(new { shareStatus = draft.ShareStatus });
 
         if (draft.ShareStatus == "draft" && draft.Bill.Expenses.Length == 0)
             throw new BillError("expenses", "publish_requires_expense");
+
+        if (change.To == "on" && SharingView(tx, draft, View(tx, draft, includeLines: false)).Block is { } block)
+            throw new BillError("sharing", block);
+
+        if (draft.ShareStatus == change.To)
+            return Results.Ok(new { shareStatus = change.To, path = "/s/" + draft.Code });
 
         tx.Execute("UPDATE Events SET ShareStatus = @p0 WHERE EventId = @p1 AND AccountId = @p2",
             change.To, id, account);
@@ -282,7 +291,12 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         using var tx = connection.BeginTransaction(deferred: true);
 
-        return FindShared(tx, code);
+        if (FindShared(tx, code) is not long id)
+            return null;
+
+        var draft = Load(tx, null, id)!;
+
+        return SharingView(tx, draft, View(tx, draft, includeLines: false)).Block is null ? id : null;
     }
 
     public FriendView? Shared(string code)
@@ -293,7 +307,14 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         var id = FindShared(tx, code);
 
-        return id.HasValue ? View(tx, Load(tx, null, id.Value)!) : null;
+        if (!id.HasValue)
+            return null;
+
+        var draft = Load(tx, null, id.Value)!;
+
+        var sharing = SharingView(tx, draft, View(tx, draft));
+
+        return sharing.Block is null ? sharing.View : null;
     }
 
     #endregion

@@ -70,12 +70,16 @@ public sealed partial class Events
     {
         var facts = settlements.Read(tx, draft.Id);
 
-        return draft with
+        var view = FriendView.Build(draft, facts, ArchivedMembers(tx, draft.Id), includeLines: true);
+
+        var ownerDraft = draft with
         {
-            View = FriendView.Build(draft, facts, ArchivedMembers(tx, draft.Id), includeLines: true),
+            View = view,
             OpenDues = OpenDueSummaries(tx, draft.Id),
             RequiresCorrectionPreview = RequiresPreview(tx, draft, facts)
         };
+
+        return WithSharingState(tx, ownerDraft, view);
     }
 
     private IDataProtector PreviewProtector() => protection.CreateProtector("Campuchia.CorrectionPreview.v1");
