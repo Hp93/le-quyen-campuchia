@@ -24,6 +24,8 @@ public sealed class TestHost : IAsyncLifetime
 
     internal HttpMessageHandler? SePayHandler { get; init; }
 
+    internal string? SePayPublicOrigin { get; init; }
+
     internal bool Sandbox { get; init; }
 
     internal TimeProvider? ReceivingClock { get; init; }
@@ -124,6 +126,8 @@ public sealed class TestHost : IAsyncLifetime
         builder.Configuration["Google:AllowedEmail"] = "Fixture-A@gmail.com";
 
         builder.Configuration["DataDirectory"] = directory.FullName;
+
+        builder.Configuration["SePay:PublicOrigin"] = SePayPublicOrigin;
 
         if (FileLogMinimumLevel is { } level)
             builder.Configuration["Logging:File:MinimumLevel"] = level.ToString();

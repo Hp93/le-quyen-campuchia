@@ -355,7 +355,8 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
         var changed = false;
 
         if (check is { State: "pending" } && check.Target == target.Identity &&
-            notification is { Id: > 0, Direction: "in", Amount: 1000 } && notification.Number == profile.Number &&
+            notification is { Id: > 0, Direction: "in", Amount: > 0 } &&
+            (environment == "live" || notification.Amount == 1000) && notification.Number == profile.Number &&
             string.Equals(notification.Bank, "TPBank", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrEmpty(memo) && (string.IsNullOrWhiteSpace(notification.Code) || notification.Code == memo))
         {
@@ -374,7 +375,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         if (changed)
             CommitAndNotify(tx, owner);
-        else if (environment == "test" && !Diagnostic(notification.Code) && !Diagnostic(notification.Content))
+        else if (!Diagnostic(notification.Code) && !Diagnostic(notification.Content))
         {
             var payment = new BankObservation(notification.Id, null, notification.Bank, notification.Number,
                 notification.Direction, notification.Amount, notification.Code, notification.Content,
@@ -384,7 +385,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                 string.IsNullOrWhiteSpace(notification.Bank) || string.IsNullOrWhiteSpace(notification.Number) || payment.BookingTime is null)
                 return Results.BadRequest();
 
-            var (_, eventId) = events.ApplyBankPayment(tx, owner, payment);
+            var (_, eventId) = events.ApplyBankPayment(tx, owner, environment, payment);
 
             tx.Commit();
 

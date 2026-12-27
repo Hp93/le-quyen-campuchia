@@ -18,7 +18,7 @@ const messages = {
   invalid_code: "Dùng 4 chữ cái không dấu hoặc chữ số.",
   duplicate_code: "Mã sự kiện đã được sử dụng.",
   code_locked: "Mã sự kiện đã cố định sau khi xuất bản.",
-  sharing_qr_setup: "Xác minh tài khoản nhận tiền thử nghiệm trước khi bật chia sẻ.",
+  sharing_qr_setup: "Xác minh tài khoản nhận tiền đang chọn trước khi bật chia sẻ.",
   sharing_qr_unavailable: "Kiểm tra mã QR của các thành viên cần thanh toán trước khi chia sẻ.",
   publish_requires_expense: "Thêm ít nhất một khoản chi để xuất bản.",
   invalid_sharing: "Không thể thay đổi trạng thái chia sẻ.",

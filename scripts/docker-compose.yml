@@ -1,0 +1,9 @@
+services:
+  app:
+    image: campuchia:f6b2e361bb75
+    restart: unless-stopped
+    ports:
+      - "18080:8080"
+    volumes:
+      - /volume1/docker/le-quyen-campuchia/AppData:/data
+      - /volume1/docker/le-quyen-campuchia/config/appsettings.json:/app/appsettings.json:ro

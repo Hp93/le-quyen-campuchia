@@ -37,7 +37,7 @@ public class GoogleLogin(IConfiguration configuration)
 }
 
 
-public sealed class HostAccess(Database database, GoogleLogin google)
+public sealed class HostAccess(Database database, GoogleLogin google, ILogger<HostAccess> logger)
 {
     private const string Scheme = CookieAuthenticationDefaults.AuthenticationScheme;
 
@@ -136,8 +136,17 @@ public sealed class HostAccess(Database database, GoogleLogin google)
         {
             return LoginPage("Không thể xác minh tài khoản Google.", 401);
         }
-        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+        catch (HttpRequestException error)
         {
+            logger.LogWarning("Google sign-in verification request failed. HTTP request error {RequestError}, status {StatusCode}.",
+                error.HttpRequestError, error.StatusCode);
+
+            return LoginPage("Không thể kết nối Google. Hãy thử lại.", 503);
+        }
+        catch (TaskCanceledException)
+        {
+            logger.LogWarning("Google sign-in verification request timed out or was canceled.");
+
             return LoginPage("Không thể kết nối Google. Hãy thử lại.", 503);
         }
 

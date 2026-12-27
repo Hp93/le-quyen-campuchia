@@ -334,8 +334,16 @@ public static class CampuchiaApp
 
             await Error(context, "$", "refund_storage_rejected", 500);
         }
-        catch (SqliteException)
+        catch (SqliteException error)
         {
+            if (string.Equals(context.Request.Path.Value, "/auth/google", StringComparison.OrdinalIgnoreCase))
+            {
+                var logger = context.RequestServices.GetRequiredService<ILogger<HostAccess>>();
+
+                logger.LogWarning("Google sign-in could not access SQLite. SQLite error {ErrorCode}, extended error {ExtendedErrorCode}.",
+                    error.SqliteErrorCode, error.SqliteExtendedErrorCode);
+            }
+
             await Error(context, "$", "unavailable", 503);
         }
         catch (System.Security.Cryptography.CryptographicException) when (

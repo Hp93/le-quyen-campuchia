@@ -18,13 +18,15 @@ internal static class VietQr
     private static readonly byte[] Label = ReadLabel();
 
 
-    internal static byte[] Render(string account, long amount, string reference)
+    internal static byte[] Render(string account, long amount, string reference, bool test = true)
     {
         using var qr = QRCodeGenerator.GenerateQrCode(Payload(account, amount, reference), QRCodeGenerator.ECCLevel.M);
 
         var side = qr.ModuleMatrix.Count * Scale;
 
-        var height = side + LabelHeight;
+        var labelHeight = test ? LabelHeight : 0;
+
+        var height = side + labelHeight;
 
         var left = (side - LabelWidth) / 2;
 
@@ -36,7 +38,7 @@ internal static class VietQr
 
             row.Fill(255);
 
-            if (y < LabelHeight)
+            if (y < labelHeight)
             {
                 for (var x = 0; x < LabelWidth; x++)
                     if ((Label[(y * LabelWidth + x) / 8] & (128 >> (x % 8))) != 0)
@@ -44,7 +46,7 @@ internal static class VietQr
             }
             else
             {
-                var modules = qr.ModuleMatrix[(y - LabelHeight) / Scale];
+                var modules = qr.ModuleMatrix[(y - labelHeight) / Scale];
 
                 for (var x = 0; x < modules.Length; x++)
                     if (modules[x])

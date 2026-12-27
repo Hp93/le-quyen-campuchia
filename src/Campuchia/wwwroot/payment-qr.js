@@ -75,9 +75,9 @@ export function paymentQr(renderBill) {
 
   function showPayment(payment, blob, checked) {
     title.textContent = "Thanh toán cho " + payment.name;
-    const warning = element("p", "Thử nghiệm · Không chuyển tiền thật", "qr-warning");
+    const test = payment.environment === "test";
     const image = element("img");
-    image.alt = "Mã VietQR thử nghiệm";
+    image.alt = test ? "Mã VietQR thử nghiệm" : "Mã VietQR thanh toán";
     imageUrl = URL.createObjectURL(blob);
     image.src = imageUrl;
     const fields = element("div", undefined, "qr-fields breakdown");
@@ -90,7 +90,9 @@ export function paymentQr(renderBill) {
       fields.append(line);
     }
     const summary = element("div", undefined, "qr-summary");
-    summary.append(element("p", money(payment.amount), "qr-amount"), warning, image);
+    summary.append(element("p", money(payment.amount), "qr-amount"));
+    if (test) summary.append(element("p", "Thử nghiệm · Không chuyển tiền thật", "qr-warning"));
+    summary.append(image);
     details.append(summary, fields);
     setActions(button("Lưu ảnh", () => check("save"), "outline", "save"),
       button("Kiểm tra trạng thái", () => check("check"), "primary", "history"));

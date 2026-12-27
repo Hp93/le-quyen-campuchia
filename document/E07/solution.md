@@ -4,6 +4,8 @@
 
 [Acceptance criteria](acceptance.md) · [Delivery plan](../EPICS.md#e07--issue-a-payment-qr-for-one-person) · [Friend workflow](../Bill-Sharing-Spec-v0.2.md#4-friend-workflow) · [Payment rules](../Bill-Sharing-Spec-v0.2.md#6-tpbank-vietqr-and-sepay) · [Vietnamese mockup](../../mockups/index.html)
 
+The Test-only scope below describes the original E07 rollout. The current implementation issues VietQRs for the verified, selected environment. Only Test QRs display the sandbox warning on screen and in downloaded images. See the [deployment guide](../deploy-synology.md#5-optional-sepay-setup) for Live setup.
+
 ## Review example
 
 Open `/s/TAP1` on two signed-out phones. Either viewer can choose **Xem mã QR** for any eligible friend. Both phones see the same request for Minh, even if Lan opens it on his behalf. A request identifies the share being repaid. It says nothing about the sender.

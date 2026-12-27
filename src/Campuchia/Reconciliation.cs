@@ -52,7 +52,7 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
     Events events, ShareUpdates updates, ReceivingKeys keys, ReconciliationWake wake,
     ReconciliationLimit limit, ILogger<Reconciliation> logger) : BackgroundService
 {
-    private sealed record Profile(long Owner, long Revision, string? Uuid, byte[]? Token, bool Active);
+    private sealed record Profile(long Owner, long Revision, string? Uuid, byte[]? Token, string Environment, bool Active);
 
     private sealed record Scan(long Id, Profile Profile, string Token, DateTimeOffset From, DateTimeOffset To);
 
@@ -119,7 +119,7 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
             {
                 cancellation.ThrowIfCancellationRequested();
 
-                var batch = await provider.ReadTransactions(scan.Token, scan.Profile.Uuid!, scan.From, scan.To, page, cancellation);
+                var batch = await provider.ReadTransactions(scan.Profile.Environment, scan.Token, scan.Profile.Uuid!, scan.From, scan.To, page, cancellation);
 
                 if (batch.Error is not null)
                 {
@@ -172,21 +172,21 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
         var earliest = profile.Active && profile.Uuid is not null ? tx.Query("""
             SELECT min(q.IssuedAt) FROM PaymentRequests q JOIN Events e USING (EventId)
             WHERE e.AccountId=@p0 AND e.CompletedAt IS NULL AND e.CollectionCycle=q.CollectionCycle
-              AND q.BankAccountUuid=@p1 AND (q.ClosedAt IS NULL OR q.CloseReason IN ('balance_changed','destination_changed'))
+              AND q.BankAccountUuid=@p1 AND q.Environment=@p2 AND (q.ClosedAt IS NULL OR q.CloseReason IN ('balance_changed','destination_changed'))
               AND NOT EXISTS (SELECT 1 FROM BankReceipts b WHERE b.RequestId=q.RequestId)
               AND EXISTS (SELECT 1 FROM Members m JOIN MemberDues d ON d.MemberId=m.MemberId AND d.EventId=m.EventId
                   WHERE m.MemberId=q.MemberId AND m.Archived=0 AND d.PaymentEntryId IS NULL AND d.SupersededAt IS NULL
                   GROUP BY d.MemberId HAVING sum(d.Amount)>0)
               AND NOT EXISTS (SELECT 1 FROM BankReceipts b JOIN PaymentRequests h USING (RequestId)
                   WHERE h.EventId=q.EventId AND h.MemberId=q.MemberId AND b.Decision IN ('retired','underpaid'))
-            """, row => row.IsDBNull(0) ? null : row.GetString(0), profile.Owner, profile.Uuid).Single() : null;
+            """, row => row.IsDBNull(0) ? null : row.GetString(0), profile.Owner, profile.Uuid, profile.Environment).Single() : null;
 
         var checkpoint = profile.Uuid is null ? null : tx.Query("""
-            SELECT PeriodTo FROM ReconciliationRuns WHERE AccountId=@p0 AND Environment='test'
+            SELECT PeriodTo FROM ReconciliationRuns WHERE AccountId=@p0 AND Environment=@p2
                 AND BankAccountUuid=@p1 AND Status='succeeded' ORDER BY PeriodTo DESC LIMIT 1
-            """, row => row.GetString(0), profile.Owner, profile.Uuid).SingleOrDefault();
+            """, row => row.GetString(0), profile.Owner, profile.Uuid, profile.Environment).SingleOrDefault();
 
-        var token = keys.TryOpen(profile.Owner, "test", "api", profile.Token);
+        var token = keys.TryOpen(profile.Owner, profile.Environment, "api", profile.Token);
 
         var first = earliest is null ? end : DateTimeOffset.FromUnixTimeSeconds(Parse(earliest).ToUnixTimeSeconds());
 
@@ -196,18 +196,18 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
 
         var start = Later(cutoff, checkpoint is null ? first : Later(first, last.AddMinutes(-15)));
 
-        var skip = !profile.Active ? "test_inactive" : profile.Uuid is null || token is null ? "account_unavailable"
+        var skip = !profile.Active ? "environment_inactive" : profile.Uuid is null || token is null ? "account_unavailable"
             : earliest is null ? "no_eligible_requests" : last > end || start > end ? "clock_skew" : null;
 
         var id = tx.Number("""
             INSERT INTO ReconciliationRuns(AccountId,Environment,BankAccountUuid,Trigger,StartedAt,CompletedAt,
                 PeriodFrom,PeriodTo,LookbackHours,Truncated,Status,FailureReason)
-            VALUES (@p0,'test',@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10)
+            VALUES (@p0,@p11,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10)
             ON CONFLICT DO NOTHING RETURNING RunId
             """, profile.Owner, (object?)profile.Uuid ?? DBNull.Value, trigger, Stamp(clock.GetUtcNow()),
                 skip is null ? DBNull.Value : Stamp(clock.GetUtcNow()), skip is null ? Stamp(start) : DBNull.Value,
                 skip is null ? Stamp(end) : DBNull.Value, limit.Hours, skip is null && requested < cutoff,
-                skip is null ? "running" : "skipped", (object?)skip ?? DBNull.Value);
+                skip is null ? "running" : "skipped", (object?)skip ?? DBNull.Value, profile.Environment);
 
         tx.Commit();
 
@@ -224,7 +224,7 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
 
         var (decision, eventId) = row.AccountUuid == scan.Profile.Uuid &&
             row.Payment.BookingTime is { } time && time >= scan.From && time <= scan.To
-            ? events.ApplyBankPayment(tx, scan.Profile.Owner, row.Payment, scan.Id) : (BankDecision.Ignored, null);
+            ? events.ApplyBankPayment(tx, scan.Profile.Owner, scan.Profile.Environment, row.Payment, scan.Id) : (BankDecision.Ignored, null);
 
         tx.Execute("""
             UPDATE ReconciliationRuns SET TransactionsRetrieved=TransactionsRetrieved+1,
@@ -263,19 +263,19 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
 
     private Profile? Current(SqliteTransaction tx) => tx.Query("""
         SELECT a.AccountId,s.Revision,p.BankAccountUuid,p.ApiToken,s.Environment,
-               EXISTS (SELECT 1 FROM ReceivingChecks c WHERE c.AccountId=a.AccountId AND c.Environment='test'
+               EXISTS (SELECT 1 FROM ReceivingChecks c WHERE c.AccountId=a.AccountId AND c.Environment=s.Environment
                   AND c.Kind='api' AND c.State='passed' AND c.Revision=s.Revision)
         FROM Accounts a JOIN ReceivingSettings s USING (AccountId)
-        JOIN ReceivingProfiles p ON p.AccountId=a.AccountId AND p.Environment='test'
+        JOIN ReceivingProfiles p ON p.AccountId=a.AccountId AND p.Environment=s.Environment
         WHERE a.Provider='Google' AND a.Email=@p0 COLLATE NOCASE
           AND (SELECT count(*) FROM Accounts WHERE Provider='Google' AND Email=@p0 COLLATE NOCASE)=1
         """, row => new Profile(row.GetInt64(0), row.GetInt64(1), row.IsDBNull(2) ? null : row.GetString(2),
-            row.IsDBNull(3) ? null : (byte[])row[3], row.GetString(4) == "test" && row.GetBoolean(5)),
+            row.IsDBNull(3) ? null : (byte[])row[3], row.GetString(4), row.GetBoolean(5)),
         (object?)configuration["Google:AllowedEmail"]?.Trim() ?? DBNull.Value).SingleOrDefault();
 
     private static bool Matches(Profile? current, Profile expected) =>
         current is { Active: true } && current.Owner == expected.Owner && current.Revision == expected.Revision &&
-        current.Uuid == expected.Uuid;
+        current.Uuid == expected.Uuid && current.Environment == expected.Environment;
 
     private static DateTimeOffset Later(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
