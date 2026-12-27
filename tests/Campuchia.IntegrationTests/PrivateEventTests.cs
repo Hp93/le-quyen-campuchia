@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
@@ -531,8 +532,41 @@ public partial class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
 
     private static Task<Draft> Create(HttpClient client, CreateDraft draft) => Save(client, Events, draft);
 
-    private static Task<Draft> Change(HttpClient client, Draft draft, object change) =>
-        Save(client, $"{Events}/{draft.Id}/changes", change);
+    private static async Task<Draft> Change(HttpClient client, Draft draft, object change)
+    {
+        var path = $"{Events}/{draft.Id}/changes";
+
+        var command = JsonSerializer.SerializeToNode(change, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        if (command["kind"]!.GetValue<string>() is not ("addExpense" or "editExpense" or "deleteExpense" or "removeMember"))
+            return await Save(client, path, change);
+
+        var preview = await PreviewChange(client, path, change);
+
+        using var response = await SaveReviewedChange(client, path, change, preview["previewToken"]!.GetValue<string>());
+
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<Draft>())!;
+    }
+
+    private static async Task<JsonObject> PreviewChange(HttpClient client, string path, object change)
+    {
+        using var response = await client.PostAsJsonAsync(path + "/preview", change);
+
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+    }
+
+    private static async Task<HttpResponseMessage> SaveReviewedChange(HttpClient client, string path, object change, string token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(change) };
+
+        request.Headers.Add("X-Correction-Preview", token);
+
+        return await client.SendAsync(request);
+    }
 
     private static Task<Draft> AddExpense(HttpClient client, Draft draft, string label, long amount, string[] participantIds) =>
         Change(client, draft, new { revision = draft.Revision, kind = "addExpense", label, amount, participantIds });

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
 namespace Campuchia;
@@ -21,13 +22,15 @@ public sealed record Draft(long Id, string Title, string Date, string Code, long
 {
     public FriendView? View { get; init; }
     public OwnerDue[] OpenDues { get; init; } = [];
+    public bool RequiresCorrectionPreview { get; init; }
 }
 
 public sealed record OwnerDue(string DueId, string MemberId, string MemberCode, long Amount, string Label);
 
 public sealed record SharingChange(string From, string To);
 
-public sealed partial class Events(Database database, ShareUpdates updates, SettlementReader settlements, JournalTime clock)
+public sealed partial class Events(Database database, ShareUpdates updates, SettlementReader settlements, JournalTime clock,
+    IDataProtectionProvider protection)
 {
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -93,7 +96,7 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         var draft = Load(tx, account, id);
 
-        return draft is null ? null : draft with { View = View(tx, draft), OpenDues = OpenDueSummaries(tx, id) };
+        return draft is null ? null : OwnerState(tx, draft);
     }
 
     public Draft Create(long account, CreateDraft input)
@@ -138,7 +141,7 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
         return draft;
     }
 
-    public IResult Change(long account, long id, DraftChange change)
+    public IResult Change(long account, long id, DraftChange change, string? previewToken)
     {
         using var connection = database.Open();
 
@@ -150,7 +153,22 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
             return Results.NotFound();
 
         if (draft.Revision != change.Revision)
-            return Results.Conflict(draft with { View = View(tx, draft), OpenDues = OpenDueSummaries(tx, id) });
+            return Results.Conflict(OwnerState(tx, draft));
+
+        Draft? proposed = null;
+
+        if (IsCorrection(change))
+        {
+            var facts = settlements.Read(tx, id);
+
+            if ((previewToken is not null || RequiresPreview(tx, draft, facts)) &&
+                !MatchesPreview(previewToken, account, draft, change))
+                return Results.Conflict(OwnerState(tx, draft));
+
+            var bill = CorrectedBill(draft, change);
+
+            proposed = ProposedDraft(tx, draft, bill, facts);
+        }
 
         var journal = new Journal(tx, clock);
 
@@ -169,7 +187,6 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
             case "addMember":
             case "renameMember":
-            case "removeMember":
                 ChangeMember(tx, draft, change);
 
                 break;
@@ -177,7 +194,8 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
             case "addExpense":
             case "editExpense":
             case "deleteExpense":
-                ChangeExpense(tx, draft, change);
+            case "removeMember":
+                WriteCorrection(tx, draft, change, proposed!.Bill);
 
                 break;
 
@@ -197,7 +215,10 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         VerifyDues(tx, updated);
 
-        updated = updated with { View = View(tx, updated), OpenDues = OpenDueSummaries(tx, id) };
+        updated = OwnerState(tx, updated);
+
+        if (proposed is not null && !SameFinancialView(proposed.View!, updated.View!))
+            throw new InvalidOperationException("The saved balances do not match the correction.");
 
         tx.Commit();
 
@@ -287,13 +308,14 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
     {
         var facts = settlements.Read(tx, draft.Id);
 
-        var archived = facts.Members.Count == 0 ? [] : tx.Query("""
+        return FriendView.Build(draft, facts, ArchivedMembers(tx, draft.Id), includeLines);
+    }
+
+    private static List<RosterMember> ArchivedMembers(SqliteTransaction tx, long id) =>
+        tx.Query("""
             SELECT MemberId, DisplayName, MemberNo FROM Members
             WHERE EventId = @p0 AND Archived = 1 ORDER BY MemberNo
-            """, r => new RosterMember(r.GetInt64(0).ToString(), r.GetString(1), ShortCode(r.GetInt32(2), 3)), draft.Id);
-
-        return FriendView.Build(draft, facts, archived, includeLines);
-    }
+            """, r => new RosterMember(r.GetInt64(0).ToString(), r.GetString(1), ShortCode(r.GetInt32(2), 3)), id);
 
     private static Draft? Load(SqliteTransaction tx, long? account, long id)
     {
@@ -325,9 +347,7 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         var bill = new DraftBill(members[0].Id, members, expenses);
 
-        var result = Calculator.Calculate(new Bill(bill.HostId,
-            members.Select(m => new Member(m.Id, m.Name)).ToArray(),
-            expenses.Select(e => new Expense(e.Id, e.Label, e.Amount, e.ParticipantIds)).ToArray()));
+        var result = Calculate(bill);
 
         return new Draft(id, info.Title, info.Date, info.Code, info.Revision, bill, result, info.ShareStatus, info.UpdatedAt);
     }
@@ -417,61 +437,46 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
         if (!draft.Bill.Members.Any(m => m.Id == change.Id))
             throw new BillError("id", "unknown_participant");
 
-        if (change.Kind == "renameMember")
-        {
-            if (draft.Bill.HostId == change.Id)
-                throw new BillError("id", "host_name_readonly");
+        if (draft.Bill.HostId == change.Id)
+            throw new BillError("id", "host_name_readonly");
 
-            tx.Execute("UPDATE Members SET DisplayName = @p0 WHERE EventId = @p1 AND MemberId = @p2",
-                MemberName(change.Name), draft.Id, change.Id!);
+        tx.Execute("UPDATE Members SET DisplayName = @p0 WHERE EventId = @p1 AND MemberId = @p2",
+            MemberName(change.Name), draft.Id, change.Id!);
+    }
+
+    private static void WriteCorrection(SqliteTransaction tx, Draft draft, DraftChange change, DraftBill bill)
+    {
+        if (change.Kind == "removeMember")
+        {
+            tx.Execute("DELETE FROM ExpenseMembers WHERE MemberId = @p0", change.Id!);
+
+            tx.Execute("UPDATE Members SET Archived = 1 WHERE EventId = @p0 AND MemberId = @p1", draft.Id, change.Id!);
 
             return;
         }
-
-        if (draft.Bill.HostId == change.Id)
-            throw new BillError("id", "host_required");
-
-        if (draft.Bill.Expenses.Any(e => e.ParticipantIds.Length == 1 && e.ParticipantIds[0] == change.Id))
-            throw new BillError("id", "sole_member");
-
-        tx.Execute("DELETE FROM ExpenseMembers WHERE MemberId = @p0", change.Id!);
-
-        tx.Execute("UPDATE Members SET Archived = 1 WHERE EventId = @p0 AND MemberId = @p1", draft.Id, change.Id!);
-    }
-
-    private static void ChangeExpense(SqliteTransaction tx, Draft draft, DraftChange change)
-    {
-        var expense = draft.Bill.Expenses.FirstOrDefault(e => e.Id == change.Id);
-
-        if (change.Kind != "addExpense" && expense is null)
-            throw new BillError("id", "unknown_expense");
 
         if (change.Kind == "deleteExpense")
         {
-            tx.Execute("DELETE FROM Expenses WHERE EventId = @p0 AND ExpenseId = @p1", draft.Id, expense!.Id);
+            tx.Execute("DELETE FROM Expenses WHERE EventId = @p0 AND ExpenseId = @p1", draft.Id, change.Id!);
 
             return;
         }
 
-        var label = change.Label?.Trim() ?? "";
-
-        var candidate = new Expense("new", label, change.Amount, change.ParticipantIds ?? []);
-
-        BillValidation.Check(new Bill(draft.Bill.HostId, draft.Bill.Members.Select(m => new Member(m.Id, m.Name)).ToArray(), [candidate]));
+        var candidate = bill.Expenses.Single(e => e.Id == (change.Kind == "addExpense" ? NewExpense : change.Id));
 
         long expenseId;
 
         if (change.Kind == "addExpense")
         {
             expenseId = tx.Number("INSERT INTO Expenses (EventId, Label, Amount) VALUES (@p0, @p1, @p2) RETURNING ExpenseId",
-                draft.Id, label, (double)change.Amount)!.Value;
+                draft.Id, candidate.Label, (double)candidate.Amount)!.Value;
         }
         else
         {
-            expenseId = long.Parse(expense!.Id, CultureInfo.InvariantCulture);
+            expenseId = long.Parse(candidate.Id, CultureInfo.InvariantCulture);
 
             tx.Execute("UPDATE Expenses SET Label = @p0, Amount = @p1 WHERE EventId = @p2 AND ExpenseId = @p3",
-                label, (double)change.Amount, draft.Id, expenseId);
+                candidate.Label, (double)candidate.Amount, draft.Id, expenseId);
 
             tx.Execute("DELETE FROM ExpenseMembers WHERE ExpenseId = @p0", expenseId);
         }

@@ -42,10 +42,11 @@ export function setupPayments({ request, eventPath, showEvent }) {
     if (cash) reference.value = "";
   }
 
-  function showPaymentSummary(member, lines) {
+  function showPaymentSummary(member, lines, refund) {
     byId("payment-summary").replaceChildren(element("strong", member.name + " · " + member.code),
       ...lines.map(line => moneyLine(line.label, line.amount)),
-      moneyLine("Còn phải thu", member.dueVnd));
+      ...(refund ? [moneyLine("Phần chia", member.shareVnd), moneyLine("Đã trả sau hoàn tiền", member.netRepaidVnd)] : []),
+      moneyLine(refund ? "Cần hoàn lại" : "Còn phải thu", refund ? member.refundDueVnd : member.dueVnd));
   }
 
   function openAction(next) {
@@ -56,20 +57,22 @@ export function setupPayments({ request, eventPath, showEvent }) {
     fields.disabled = false;
     submit.disabled = false;
     submit.textContent = reverse ? "Hủy ghi nhận" : "Xác nhận";
-    byId("payment-title").textContent = reverse ? "Hủy ghi nhận" : "Xác nhận đã thanh toán";
+    byId("payment-title").textContent = reverse ? "Hủy ghi nhận" :
+      next.refund ? "Ghi nhận hoàn tiền" : "Xác nhận đã thanh toán";
     byId("payment-details").hidden = reverse;
     byId("payment-note").textContent = reverse
-      ? "Số dư sẽ được tính lại. Dùng khi khoản thanh toán đã được ghi nhận nhầm."
-      : "Chỉ ghi nhận khi đã nhận đủ tiền. Trang này không chuyển tiền.";
+      ? "Số dư sẽ được tính lại. Dùng khi giao dịch đã được ghi nhận nhầm."
+      : next.refund ? "Chỉ ghi nhận khi đã hoàn lại đủ tiền. Trang này không chuyển tiền."
+        : "Chỉ ghi nhận khi đã nhận đủ tiền. Trang này không chuyển tiền.";
     reason.maxLength = reverse ? 180 : 280;
     if (reverse) {
       const receipt = next.receipt;
       byId("payment-summary").replaceChildren(
         element("strong", receipt.memberName + " · " + receipt.memberCode),
-        moneyLine("Đã ghi nhận", receipt.amountVnd),
+        moneyLine("Đã ghi nhận", Math.abs(receipt.amountVnd)),
         element("p", clock.format(new Date(receipt.paidAt)), "hint"));
     } else {
-      showPaymentSummary(next.member, next.lines);
+      showPaymentSummary(next.member, next.lines, next.refund);
       paidAt.value = localClock.format(new Date()).replace(" ", "T");
       setMethod();
     }
@@ -99,14 +102,15 @@ export function setupPayments({ request, eventPath, showEvent }) {
       for (const receipt of result.entries) {
         const row = element("article", undefined, "payment-entry wrap");
         const reversal = !!receipt.reversesEntryId;
-        row.append(element("strong", (reversal ? "Hủy ghi nhận · " : "Thanh toán · ") +
-          receipt.memberName + " · " + receipt.memberCode + " · " + money(receipt.amountVnd)),
+        const direction = receipt.amountVnd < 0 ? "Hoàn tiền" : "Thanh toán";
+        row.append(element("strong", (reversal ? "Hủy ghi nhận · " : "") + direction + " · " +
+          receipt.memberName + " · " + receipt.memberCode + " · " + money(Math.abs(receipt.amountVnd))),
         element("p", "Ghi nhận lúc " + clock.format(new Date(receipt.recordedAt)) + " · " + receipt.actorName, "hint"),
         element("p", receipt.reason));
         if (!reversal) {
           row.append(element("p", methods[receipt.method] + " · " + clock.format(new Date(receipt.paidAt)), "hint"));
           const breakdown = element("details");
-          breakdown.append(element("summary", "Chi tiết khoản đã thanh toán"));
+          breakdown.append(element("summary", receipt.kind === "refund" ? "Chi tiết khoản đã hoàn tiền" : "Chi tiết khoản đã thanh toán"));
           for (const line of receipt.breakdown) {
             breakdown.append(moneyLine((line.after ?? line.before ?? line.lastKnown)?.label ?? "Khoản chi", line.amount));
             if (!line.complete) breakdown.append(element("p", "Lịch sử khoản chi không đầy đủ.", "error"));
@@ -171,7 +175,8 @@ export function setupPayments({ request, eventPath, showEvent }) {
       showError("Nhập thời gian thanh toán hợp lệ.", "paidAt");
       return;
     }
-    return { ...common, memberId: action.id, dueIds: action.lines.map(line => line.dueId), amount: action.member.dueVnd,
+    return { ...common, memberId: action.id, dueIds: action.lines.map(line => line.dueId),
+      amount: action.refund ? action.member.refundDueVnd : action.member.dueVnd,
       method: method.value, paidAt: paidAt.value + ":00+07:00", reference: reference.value.trim() || null };
   }
 
@@ -185,14 +190,17 @@ export function setupPayments({ request, eventPath, showEvent }) {
     }
     const member = draft.view.members.find(row => row.code === action.member.code);
     action.lines = draft.openDues.filter(line => line.memberId === action.id);
-    if (member) showPaymentSummary(member, action.lines);
+    if (member) showPaymentSummary(member, action.lines, action.refund);
     action.member = member ?? action.member;
-    if (member?.status !== "due" || !draft.bill.members.some(row => row.id === action.id)) {
+    const eligible = action.refund ? member?.status === "refund_due" :
+      member?.status === "due" && draft.bill.members.some(row => row.id === action.id);
+    const refundWarning = "Kiểm tra số tiền đã hoàn trước khi xác nhận lại.";
+    if (!eligible) {
       fields.disabled = true;
       submit.disabled = true;
-      showError("Thành viên này không còn khoản có thể xác nhận.");
+      showError("Thành viên này không còn khoản có thể xác nhận." + (action.refund ? " " + refundWarning : ""));
     } else {
-      showError(message);
+      showError(action.refund ? message + " " + refundWarning : message);
     }
   }
 
@@ -208,7 +216,7 @@ export function setupPayments({ request, eventPath, showEvent }) {
     showError("");
     const reversal = !!action.receipt;
     try {
-      const result = await request(reversal ? path + "/reverse" : path, payload);
+      const result = await request(reversal ? path + "/reverse" : action.refund ? path + "/refunds" : path, payload);
       action.payload = null;
       fields.disabled = submit.disabled = false;
       submit.textContent = reversal ? "Hủy ghi nhận" : "Xác nhận";
@@ -218,7 +226,8 @@ export function setupPayments({ request, eventPath, showEvent }) {
       }
       showEvent(result.draft);
       const message = reversal ? "Đã hủy ghi nhận." : result.reversed
-        ? "Khoản thanh toán này đã được hủy ghi nhận." : "Đã ghi nhận thanh toán.";
+        ? "Giao dịch này đã được hủy ghi nhận."
+        : action.refund ? "Đã ghi nhận hoàn tiền." : "Đã ghi nhận thanh toán.";
       byId("save-status").textContent = message;
       dialog.close();
       if (reversal) await refreshHistory(message);
@@ -239,18 +248,21 @@ export function setupPayments({ request, eventPath, showEvent }) {
     }
   };
 
-  return async (member, balance, trigger) => {
+  return async (member, balance, trigger, refund = false) => {
     trigger.disabled = true;
     try {
-      const { openDues } = await request(path);
-      const lines = openDues.filter(line => line.memberId === member.id);
-      const dueVnd = lines.reduce((sum, line) => sum + line.amount, 0);
-      if (dueVnd <= 0) {
+      const current = await request(eventPath);
+      const latest = current.view.members.find(row => row.code === balance.code);
+      const lines = current.openDues.filter(line => line.memberCode === balance.code);
+      if (!lines.length || latest?.status !== (refund ? "refund_due" : "due") ||
+          (!refund && !current.bill.members.some(row => row.id === member.id))) {
+        showEvent(current);
         byId("save-status").textContent = "Thành viên này không còn khoản có thể xác nhận.";
+        focusMember(balance.code);
         return;
       }
       trigger.disabled = false;
-      openAction({ id: member.id, member: { ...balance, dueVnd }, lines, trigger });
+      openAction({ id: lines[0].memberId, member: latest, lines, trigger, refund });
     } catch (error) {
       byId("save-status").textContent = error.message;
     } finally {

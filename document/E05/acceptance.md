@@ -1,0 +1,84 @@
+# E05 · Acceptance criteria for corrections and refunds
+
+**Proposed for review.** These are expected results for implementation. The cases use whole VND and the [proposed decisions](solution.md#decisions-proposed-for-review).
+
+[Solution design](solution.md) · [E05 scope](../EPICS.md#e05--correct-published-bills-and-record-refunds) · [Spec acceptance tests](../Bill-Sharing-Spec-v0.2.md#8-acceptance-tests) · [E04 regression cases](../E04/acceptance.md)
+
+## Reference bill and expected results
+
+Create **Đi chơi** (`TAP1`, 24/12/2026) with Hùng (`000`, host), Lan (`001`), Minh (`002`) and An (`003`). Save lunch for all four at 600,000, karaoke for Hùng, Lan and Minh at 360,000 and ice cream for Lan and Minh at 80,000. Publish and open `/s/TAP1` on two signed-out phones. Confirm only Lan's 310,000 with a manual receipt. This is **Base**. **Paid** starts from Base with Minh's 310,000 and An's 150,000 also confirmed.
+
+Start each branch from the named state in a fresh test database. A positive friend balance means the friend owes the host. A negative balance means the host owes the friend. **Net** is **Đã thu**. Progress counts settled friends out of those tracked. The host cost includes rounding.
+
+| State and action | Spend | Host cost | Net | Lan | Minh | An | Collect | Refund | Progress | To pay |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base | 1,040,000 | 270,000 | 310,000 | 0 | 310,000 | 150,000 | 460,000 | 0 | 1/3 | 2 |
+| A · Base + taxi 120,000 for Hùng, Lan, Minh | 1,160,000 | 310,000 | 310,000 | 40,000 | 350,000 | 150,000 | 540,000 | 0 | 0/3 | 3 |
+| B · Base, karaoke reduced to 270,000 | 950,000 | 240,000 | 310,000 | −30,000 | 280,000 | 150,000 | 430,000 | 30,000 | 0/3 | 2 |
+| C · B, record Lan's 30,000 refund | 950,000 | 240,000 | 280,000 | 0 | 280,000 | 150,000 | 430,000 | 0 | 1/3 | 2 |
+| D · C, raise karaoke to 330,000 | 1,010,000 | 260,000 | 280,000 | 20,000 | 300,000 | 150,000 | 470,000 | 0 | 0/3 | 3 |
+| E · B, raise karaoke to 330,000 before refund | 1,010,000 | 260,000 | 310,000 | −10,000 | 300,000 | 150,000 | 450,000 | 10,000 | 0/3 | 2 |
+| Paid | 1,040,000 | 270,000 | 770,000 | 0 | 0 | 0 | 0 | 0 | 3/3 | 0 |
+| F · Paid, karaoke reduced to 270,000 | 950,000 | 240,000 | 770,000 | −30,000 | −30,000 | 0 | 0 | 60,000 | 1/3 | 0 |
+| G · F, record Lan's refund | 950,000 | 240,000 | 740,000 | 0 | −30,000 | 0 | 0 | 30,000 | 2/3 | 0 |
+| H · G, record Minh's refund | 950,000 | 240,000 | 710,000 | 0 | 0 | 0 | 0 | 0 | 3/3 | 0 |
+| I · H + taxi as in A | 1,070,000 | 280,000 | 710,000 | 40,000 | 40,000 | 0 | 80,000 | 0 | 1/3 | 2 |
+
+Only **Paid** and **H** show **Đã hoàn tất** in this table. Every other state shows **Đang diễn ra**. Check the owner editor, reloaded **Sự kiện**, **Bạn bè** and both phones after each commit. Only owner views show aggregate collection and progress. Verify the comparison's proposed balances match the saved balances exactly.
+
+For every preview, cancellation, failed request, rollback and exact replay, compare with the last committed state. No additional bill, sequence, due, entry, journal, revision, timestamp or refresh change is allowed. For each successful mutation expect one revision increment, a server update time and a post-commit refresh. Ignore the stream's initial connection signal.
+
+## Preview and save
+
+| ID | Exercise | Pass condition |
+| --- | --- | --- |
+| P01 · spec 11 | From Base enter A. Open **Xem thay đổi**. Go back, change the amount, cancel and reopen. Then preview and save A once. | The first comparison shows Lan reopening at 40,000, Minh moving to 350,000, An unchanged and Hùng's cost rising by 40,000. Back retains fields. Neither phone nor saved preview changes until save. A preserves Lan's original receipt, all member codes and An's due IDs. |
+| P02 · spec 12 | From Base preview and save B with Lan's row expanded on both phones. | Preview identifies the changed split of 120,000 to 90,000. After save the host and Lan turn pink. Expanding the host lists Lan at **30.000 ₫**. Lan's share is 280,000 and net repaid is 310,000. Minh and An remain amber. The owner sees 430,000 to collect and 30,000 to refund separately. |
+| P03 | Exercise expense add, edit, label-only edit, delete and member removal on an unpaid published event, sharing off, Paid, a paid draft and a draft with only reversed history. Also try an unpaid draft and metadata edits. | Each covered command requires review even with no change in net amounts. Previously published events keep the code locked. A draft with no payment history or reviews allows direct save. Event details, friend addition and rename retain the existing flow. A new friend joins no prior expense. |
+| P04 | Call the covered save without proof. Retry with a damaged token, different event, different target, amount, label or selection, then with the same selection reordered. Toggle sharing between preview and save. | Missing or mismatched proof and changed sharing state return 409 with current owner data. Only the equivalent reordered selection passes on an unchanged event. No toggle is undone. A saved preview cannot authorize a second addition. |
+| P05 | Submit a blank label, zero, fractional or excessive amount, empty or duplicate selection, foreign participant, host removal, sole participant removal or invalid event total. Delete a paid expense in a separate valid case. | Preview rejects invalid input with 400 and a field error. Save revalidates under lock. Deleting karaoke from Base shows and saves a 120,000 credit for Lan, 190,000 due from Minh and 150,000 from An. History still identifies the deleted expense. |
+| P06 | Start with a separate 100,001 expense for the three friends excluding Hùng. Confirm Lan's 33,333. Remove An from that expense. | Preview and save replace Hùng's remainder of 2 with 1. Hùng stays unselected. Lan and Minh each have a 50,000 share. Lan owes 16,667 and Minh 50,000. The host has no due. |
+| P07 | Rename paid Lan, remove her from Base, add a new Lan and record the removed friend's refund. Repeat with the archived and new names identical. | Removal shows Hùng at 380,000, Minh at 460,000, An at 200,000 and a 310,000 credit for `001`. Active count drops to three. The new friend gets `004` and no previous shares or credit. Only `001` receives the refund. Her zero net and green refunded row survive reload outside the active count. Original receipt details retain the earlier name. |
+
+## Recording and correcting refunds
+
+| ID | Exercise | Pass condition |
+| --- | --- | --- |
+| F01 · spec 13 | From B open **Ghi nhận hoàn tiền** through both host and Lan rows. Cancel once. Record a verified transfer for 30,000 at 19:30 on 24/12/2026 Vietnam time with reference `001845` and a reason. Save D from C. | Both forms show the same code, signed lines and fixed amount. Only submission creates C. History has +310,000 and −30,000, the authenticated owner and recording time for each entry, the preserved reference and 12:30 UTC transfer time. D shows only 20,000 due for Lan. Confirming that amount produces net 300,000 and **✓ Đã thanh toán**. |
+| F02 · spec 13 | From B save E without recording a refund. Try to submit the old B form. Then record the current credit as cash. | The −30,000 line is superseded by −10,000. The old form conflicts. No outgoing entry exists until the valid 10,000 recording. Lan then has 300,000 net and **✓ Đã hoàn tiền**. No bank reference is stored. |
+| F03 · spec 27 | From Paid run F, G and H in order. Expand the host and every recipient. | F shows **0 người cần thanh toán**, **Chờ chủ nhóm hoàn tiền**, pink Hùng with 60,000 and two pink recipients. G keeps Hùng pink at 30,000 with only Minh listed. Lan is green. H restores gray Hùng, green refunded Lan and Minh, green paid An, and completion on both phones. |
+| F04 · spec 19 | From H save I, then collect Lan's and Minh's new balances individually. | Only Lan and Minh reopen. An remains paid. One new 40,000 payment each restores completion, with 790,000 net. Earlier refunds and receipts remain intact. |
+| F05 | From B add a 60,000 taxi shared by Hùng, Lan and Minh. Separately repeat with 90,000. | First case shows −30,000 and +20,000. A single −10,000 entry settles both IDs. Second case keeps −30,000 and +30,000 open at zero net. No money action or zero receipt is available. Other members' debts never reduce Lan's credit. |
+| F06 | Try a missing, blank, embedded-null or 281-character reason, invalid date or missing offset, unknown method, 61-character reference and a cash reference. Try the boundaries and switch bank to cash. | Invalid fields return 400 and focus the corresponding control. Cash clears the reference. A 280-character reason, a 60-character bank reference or an omitted bank reference works. Time displays in Vietnam time on a device in a different zone. |
+| F07 | Against B try zero, negative, fractional, 10,000 and 30,001 amounts. Submit empty, duplicate, incomplete, superseded, mixed or foreign due sets. Try the collection route with refund IDs and the refund route for the host, a debtor or a settled friend. | Invalid amount syntax, empty and duplicate sets fail with 400. Foreign or unknown IDs give 404. A well-formed stale, partial, wrong-direction or ineligible submission gives 409. The API never accepts a client-selected sign, payment by instalments or a subset that happens to total the credit. |
+| F08 | From C try reversing the original 310,000. Separately, from D reverse the mistaken refund with a reason. Repeat with blank, 181-character and changed reasons and try reversing the reversal. | History prevents the first reversal and the API returns 409 because net would be −30,000. Reversing D's refund restores E with a fresh −10,000 due. The original links remain. Invalid reasons fail with 400. Conflicting repeats and reversal chains fail with 409. The 180-character boundary succeeds on a fresh case. |
+| F09 | Record a backdated refund, rename a friend, edit and delete karaoke, restart and reopen private history. Reverse a mistaken refund and inspect history again. | Status follows the latest effective original entry by ID. The refund still explains 90,000 less 120,000 previously settled. Its original payment still explains the 360,000 split. History distinguishes receipt, refund and reversal, retaining private reasons, actors, recording times and signed lines. |
+| F10 | Inject an identified review for Lan in B, then use an unrelated review and an unassigned review in separate fixtures. | Lan's own review takes precedence in purple, prevents both money directions and reversal, and preserves the credit and earlier receipt. Other reviews do not block Lan's valid refund. Any remaining review prevents completion. No review-resolution controls appear. |
+
+## Concurrency, failure and recovery
+
+| ID | Exercise | Pass condition |
+| --- | --- | --- |
+| R01 · spec 17 | Before anyone pays, preview raising lunch to 640,000. Race the save with Lan's original 310,000 payment. Force both orders. | Payment first gives the edit a 409 showing 460,000 still to collect. A fresh preview and save leaves Lan 10,000, Minh 320,000 and An 160,000 due. Edit first leaves Lan due 320,000 and rejects the stale payment. Confirming the refreshed amount succeeds. Each completed run has one incoming receipt. |
+| R02 · spec 17 | At B race the 30,000 refund against the previewed increase to 330,000. On a fresh B race the refund against reversal of the original payment. | Refund first makes the edit stale. Re-preview and save produces D. Edit first produces E and the stale refund fails. The host sees the new credit and a warning to check any money already sent. In the reversal race, a committed refund blocks negative net. Reversal first invalidates the refund and leaves Lan owing 280,000. |
+| R03 | Submit F05's refund twice concurrently with reversed ID order and equivalent UTC times. Lose a success response, restart and replay after a later edit and after reversal. Change one valid detail on a replay. Repeat for reversal. | Identical requests return 200 with one original ID per action, the current state and correct reversal flag. Changed details yield 409. Replays generate no new payment, links, history group or notification. A reversed refund cannot be applied again with its old IDs. |
+| R04 | While B's form is open, confirm An in another tab. Separately change the karaoke label or change the amount away and back. | An's payment leaves Lan's complete set valid. Replacement IDs invalidate the old form even at the same amount. A conflict shows the current credit and calls for explicit review. It never automatically records a different transfer. |
+| R05 | Open two correction previews. Save one, delete the second's target or remove a participant in another run. Drop the success response for an addition and retry. | Stale preview and save requests return 409 with current owner figures. The editor retains valid inputs, explains missing targets and requires a new review. Only one added expense exists after retry. No silent merge or duplicate addition occurs. |
+| R06 | Fail a journal insert during correction, after the first link of a mixed refund and during reversal. Force a reconciliation mismatch. Retry after recovery. | Each transaction rolls back all effects. The owner sees a retry message. The saved friend view stays unchanged. Retrying completes one coherent action with all expected links and deltas. |
+| R07 | Inspect a fresh schema. Try a zero or out-of-range entry, cross-member link and second reversal. Exercise the exact total limit, an over-limit reversal and a request over 256 KiB. | Positive and negative nonzero entries within range work. Constraints reject invalid rows. An operation exceeding supported totals fails atomically. Oversized input returns 413. |
+
+## Visibility, access and usability
+
+| ID | Exercise | Pass condition |
+| --- | --- | --- |
+| V01 | Run B through D in a draft and with sharing off. Publish the draft or restore sharing. Disconnect one phone, save another correction and reconnect. | The draft retains **Bản nháp** and the off event stays off. Public HTML, data and stream give 404 until enabled. The same published bookmark works after re-enabling. Reconnected viewers see the latest committed state without exposing intermediate proposals. |
+| V02 | Request preview, save, refund, history and reversal signed out, after logout and from a second account. Omit antiforgery on authenticated POST. Submit an actor field. | Missing sessions give 401, failed antiforgery 403, unowned events 404 and forged payload fields 400. No other account's preview, evidence or balances appear. |
+| V03 | Use distinctive unsaved labels, private reasons and bank references. Inspect signed-out and host-session shared HTML, JSON, the update stream, friend preview, errors and logs. | Only saved public data appears in friend views. No private notes, references, actor, method, transfer time, due or entry IDs, tokens, journals or owner controls leak. The stream carries refresh signals only. No private evidence is logged. No refund initiates a transfer or offers a QR. |
+| V04 | Use a long accented name, 360 CSS pixels and desktop. Complete preview, back, cancel, validation, save, refund and reversal by keyboard and touch. | No horizontal scrolling or clipped amount. Vietnamese labels distinguish owing from receiving. Full-row colors have text and icons. Focus moves to errors and returns to the trigger or member summary. Expanded rows survive a refresh when still present. |
+
+## Verification plan
+
+- **Calculation and storage** · Independently recompute every row above. For each friend verify open sum = current share − effective signed entries. Verify each original receipt or refund equals its linked signed sum even after reversal. Check spending = host cost + friend shares and collect − refund = friend shares − net. Inspect the shared action UUID and separate journal records for every linked line.
+- **Integration** · Extend the [HTTPS fixtures](../../tests/Campuchia.IntegrationTests/TestHost.cs) and [payment tests](../../tests/Campuchia.IntegrationTests/PrivateEventTests.Payments.cs) with fresh SQLite databases. Update covered edit helpers to preview before saving. Keep direct requests for bypass tests. Use real persisted payments and refunds, with simulated facts only for reviews.
+- **Browser** · Extend [browser checks](../../tests/browser_check.py) for an owner and two independent signed-out viewers. Run the [repository checks](../../README.md#run-the-checks), including earlier edit, confirmation, reversal and sharing cases.
+- **Later integration** · E05 covers the balance and visibility portions of spec 11–13, manual races in 17, and completion in 19 and 27. In E07 verify new, unchanged and suppressed QRs against A, B and D. In E08 repeat R01 with an incoming webhook.

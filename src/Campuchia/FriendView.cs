@@ -14,19 +14,22 @@ public class SettlementReader
     public virtual SettlementFacts Read(SqliteTransaction transaction, long eventId)
     {
         var payments = transaction.Query("""
-            SELECT p.MemberId, SUM(p.Amount)
-            FROM PaymentEntries p
-            WHERE p.EventId = @p0 AND p.ReversesEntryId IS NULL
-              AND NOT EXISTS (SELECT 1 FROM PaymentEntries r WHERE r.ReversesEntryId = p.EntryId)
-            GROUP BY p.MemberId
-            """, row => (MemberId: row.GetInt64(0).ToString(), Amount: row.GetInt64(1)), eventId);
+            WITH Effective AS (
+                SELECT p.MemberId, p.Amount, p.EntryId FROM PaymentEntries p
+                WHERE p.EventId = @p0 AND p.ReversesEntryId IS NULL
+                AND NOT EXISTS (SELECT 1 FROM PaymentEntries r WHERE r.ReversesEntryId = p.EntryId)
+            )
+            SELECT MemberId, SUM(Amount), (SELECT Amount FROM Effective latest
+                WHERE latest.MemberId = e.MemberId ORDER BY EntryId DESC LIMIT 1) < 0
+            FROM Effective e GROUP BY MemberId
+            """, row => (MemberId: row.GetInt64(0).ToString(), Amount: row.GetInt64(1), Refunded: row.GetBoolean(2)), eventId);
 
         var open = transaction.Query("""
             SELECT MemberId, SUM(Amount) FROM MemberDues
             WHERE EventId = @p0 AND PaymentEntryId IS NULL AND SupersededAt IS NULL GROUP BY MemberId
             """, row => (Id: row.GetInt64(0).ToString(), Amount: row.GetInt64(1)), eventId);
 
-        return new SettlementFacts(payments.ToDictionary(p => p.MemberId, p => new MemberSettlement(p.Amount)),
+        return new SettlementFacts(payments.ToDictionary(p => p.MemberId, p => new MemberSettlement(p.Amount, Refunded: p.Refunded)),
             OpenBalances: open.ToDictionary(row => row.Id, row => row.Amount));
     }
 }

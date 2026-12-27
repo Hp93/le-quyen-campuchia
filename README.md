@@ -52,10 +52,10 @@ See the [database schema reference](document/database-schema.md) for tables, rel
 
 ### Reset the development database
 
-Development databases use the latest schema. After a schema change, point DataDirectory to a fresh directory or reset your local database. To reset it, stop the app and delete the old SQLite file. This clears local accounts, sessions, events, payments and journal history.
+Development databases use the latest schema. After a schema change, point `DataDirectory` to a fresh directory or stop the app and rename the old SQLite file to preserve it. The fresh database starts with empty accounts, events and payment history. A database created before E05 can display pending refunds and will reject recording them because its payment amount constraint permits only positive entries.
 
 ```powershell
-Remove-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db'
+Rename-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db' -NewName 'campuchia.before-schema-change.db'
 ```
 
 If you configured `DataDirectory`, use the database file in that directory. In Docker, use a fresh data volume. Restart the app to create the database from the current schema.

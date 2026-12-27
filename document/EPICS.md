@@ -51,6 +51,8 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 **Test** from two copies of the example after Lan pays. Adding a 120,000 taxi for the host, Lan and Minh reopens 40,000 for Lan. Reducing karaoke to 270,000 instead creates a 30,000 refund. Highlight the host and Lan until the refund is recorded. If Lan’s share later becomes 300,000, collect only 20,000.
 
+[Solution design](E05/solution.md) · [Acceptance criteria](E05/acceptance.md)
+
 ## E06 · Configure and test TPBank and SePay
 
 **Deliver** owner-only **Tài khoản nhận tiền** with editable beneficiary and account number, a reveal toggle, separate test/live API tokens and webhook secrets kept server-side. Bank linking stays outside Campuchia. Provide **Kiểm tra tài khoản** and **Kiểm tra SePay**. Report API access and signed webhook delivery separately.
