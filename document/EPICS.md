@@ -59,6 +59,8 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 **Test** without an event using a sandbox account and test callback. Preserve leading zeros and remask on close. Simulate an incorrect account, invalid token and missing callback independently. Changing the recipient or environment invalidates verification. Tests never settle a bill.
 
+[Solution design](E06/solution.md) · [Acceptance criteria](E06/acceptance.md)
+
 ## E07 · Issue a payment QR for one person
 
 **Deliver** viewable and downloadable VietQR requests using a verified destination, exact amount and fixed message. Any link holder can open an eligible QR. Fetch current data first. Block offline, revoked, settled, disputed or stale requests. Preserve unchanged requests and replace affected ones after a balance or destination change.

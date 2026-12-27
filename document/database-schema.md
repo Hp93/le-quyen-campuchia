@@ -57,6 +57,12 @@ Revocable server-side sessions for signed-in hosts. Sign-out deletes the session
 | `AccountId` | INTEGER | Foreign key to the authenticated account. |
 | `ExpiresAt` | TEXT | Expiry time. Session checks require it to be later than the current time. |
 
+## Receiving settings
+
+E06 stores one active environment and configuration revision per owner in `ReceivingSettings`. `ReceivingProfiles` stores a separate TPBank recipient and encrypted credentials per owner and environment. Account numbers are digit strings so leading zeros survive. The destination version advances on recipient or environment changes.
+
+`ReceivingChecks` stores the current recipient, API and webhook results per profile. `WebhookProbes` reserves unique diagnostic codes and keeps the accepted SePay ID and receipt time. The environment and SePay ID form a unique pair for accepted probes. Diagnostic writes never modify the event ledger. See the [E06 solution](E06/solution.md#state-storage-and-concurrency).
+
 ## Events
 
 One saved bill. `AccountId` scopes owner operations. `EventCode` identifies the public URL when sharing is on.

@@ -20,6 +20,14 @@ public sealed class TestHost : IAsyncLifetime
     private readonly JournalClock journalClock = new();
     private WebApplication app = null!;
 
+    internal HttpMessageHandler? SePayHandler { get; init; }
+
+    internal bool Sandbox { get; init; }
+
+    internal TimeProvider? ReceivingClock { get; init; }
+
+    internal Uri Address => new UriBuilder(app.Urls.Single()) { Host = Sandbox ? "localhost" : "127.0.0.1" }.Uri;
+
     public string? AllowedEmail
     {
         get => app.Configuration["Google:AllowedEmail"];
@@ -53,10 +61,10 @@ public sealed class TestHost : IAsyncLifetime
         var handler = new HttpClientHandler
         {
             AllowAutoRedirect = false,
-            ServerCertificateCustomValidationCallback = (_, presented, _, _) => certificate.Equals(presented)
+            ServerCertificateCustomValidationCallback = Sandbox ? null : (_, presented, _, _) => certificate.Equals(presented)
         };
 
-        return new HttpClient(handler) { BaseAddress = new Uri(app.Urls.Single()) };
+        return new HttpClient(handler) { BaseAddress = Address };
     }
 
     public async Task DisposeAsync()
@@ -97,7 +105,8 @@ public sealed class TestHost : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
-            ContentRootPath = AppContext.BaseDirectory
+            ContentRootPath = AppContext.BaseDirectory,
+            EnvironmentName = "Development"
         });
 
         builder.Configuration["Google:ClientId"] = "fixture";
@@ -107,7 +116,13 @@ public sealed class TestHost : IAsyncLifetime
         builder.Configuration["DataDirectory"] = directory.FullName;
 
         builder.WebHost.ConfigureKestrel(server =>
-            server.Listen(IPAddress.Loopback, port, endpoint => endpoint.UseHttps(certificate)));
+            server.Listen(IPAddress.Loopback, port, endpoint =>
+            {
+                if (Sandbox)
+                    endpoint.UseHttps();
+                else
+                    endpoint.UseHttps(certificate);
+            }));
 
         builder.Services.AddSingleton<GoogleLogin, TestLogin>();
 
@@ -115,9 +130,17 @@ public sealed class TestHost : IAsyncLifetime
 
         builder.Services.AddSingleton(new JournalTime(journalClock));
 
+        if (ReceivingClock is not null)
+            builder.Services.AddSingleton(ReceivingClock);
+
+        if (!Sandbox)
+            builder.Services.AddHttpClient<SePay>().ConfigurePrimaryHttpMessageHandler(() => new OfflineSePayHandler(SePayHandler));
+
         app = CampuchiaApp.Build(builder);
 
         await app.StartAsync();
+
+        app.Configuration["SePay:LoopbackOrigin"] = Address.GetLeftPart(UriPartial.Authority);
     }
 
     private static X509Certificate2 CreateCertificate()
@@ -157,6 +180,30 @@ public sealed class TestHost : IAsyncLifetime
 
         // A second admitted identity exercises isolation between different event owners.
         public override bool Allows(string email) => base.Allows(email) || email == "fixture-b@gmail.com";
+    }
+
+
+    private sealed class OfflineSePayHandler : HttpMessageHandler
+    {
+        private readonly HttpMessageInvoker? fake;
+
+
+        public OfflineSePayHandler(HttpMessageHandler? handler)
+        {
+            fake = handler is null ? null : new HttpMessageInvoker(handler, disposeHandler: false);
+        }
+
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            fake?.SendAsync(request, cancellationToken) ?? throw new InvalidOperationException("Unexpected SePay request.");
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                fake?.Dispose();
+
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class JournalClock : TimeProvider
