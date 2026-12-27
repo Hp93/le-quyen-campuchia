@@ -394,12 +394,13 @@ public sealed class ReceivingTests
 
 
     internal static async Task<HttpStatusCode> Deliver(HttpClient guest, string code, string secret, int amount = 1000,
-        DateTimeOffset? time = null, string? extractedCode = null, long transactionId = 12345)
+        DateTimeOffset? time = null, string? extractedCode = null, long transactionId = 12345, DateTimeOffset? booked = null)
     {
         var body = System.Text.Json.JsonSerializer.Serialize(new
         {
             id = transactionId, gateway = "TPBank", accountNumber = Number, transferType = "in",
-            transferAmount = amount, code = extractedCode, content = code
+            transferAmount = amount, code = extractedCode, content = code,
+            transactionDate = (booked ?? DateTimeOffset.UtcNow).ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
         });
 
         var timestamp = (time ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -417,7 +418,7 @@ public sealed class ReceivingTests
         return response.StatusCode;
     }
 
-    internal sealed class BankHandler : HttpMessageHandler
+    internal class BankHandler : HttpMessageHandler
     {
         internal bool RejectToken { get; set; }
 
@@ -448,7 +449,7 @@ public sealed class ReceivingTests
 
             var accounts = page == 2 && !MissingAccount ? new object[] { new
             {
-                bank_short_name = "TPBank", account_number = Number, account_type = AccountType,
+                id = "52f9cca2-deed-4504-82f0-d405703ddd6b", bank_short_name = "TPBank", account_number = Number, account_type = AccountType,
                 account_holder_name = Holder, active = Active, connection_type = Connection, va_only = VaOnly
             } } : [];
 

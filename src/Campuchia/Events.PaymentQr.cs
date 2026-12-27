@@ -69,6 +69,9 @@ public sealed partial class Events
         if (sharing.Block is not null)
             return (null, Results.NotFound());
 
+        if (draft.CompletedAt is not null)
+            return (null, QrConflict("event_done"));
+
         var roster = draft.Bill.Members.SingleOrDefault(row => row.Code == memberCode);
 
         if (roster is null)
@@ -113,10 +116,11 @@ public sealed partial class Events
         if (!offer.Issued)
             tx.Execute("""
                 INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
-                    DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt)
-                VALUES (@p0,@p1,@p2,@p3,@p4,'test',@p5,'TPBank',@p6,@p7,@p8)
+                    DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
+                VALUES (@p0,@p1,@p2,@p3,@p4,'test',@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
                 """, eventId, memberId, offer.Version, offer.Payment.Reference, member.DueVnd, destination.Version,
-                destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime));
+                destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
+                destination.BankAccountUuid, draft.CollectionCycle);
 
         tx.Commit();
 
@@ -133,7 +137,7 @@ public sealed partial class Events
     private (FriendView View, QrDestination? Destination, string? Block) SharingView(
         SqliteTransaction tx, Draft draft, FriendView view)
     {
-        if (view.FriendsToPay == 0)
+        if (draft.CompletedAt is not null || view.FriendsToPay == 0)
             return (view, null, null);
 
         if (qrReadiness.ForEvent(tx, draft.Id) is not { } destination)
@@ -160,10 +164,10 @@ public sealed partial class Events
     private QrOffer? Offer(SqliteTransaction tx, Draft draft, long memberId, FriendMember member, QrDestination destination)
     {
         var latest = tx.Query("""
-            SELECT Version,Reference,Amount,DestinationVersion,AccountNumber,Beneficiary,ClosedAt
+            SELECT Version,Reference,Amount,DestinationVersion,AccountNumber,Beneficiary,ClosedAt,BankAccountUuid
             FROM PaymentRequests WHERE EventId=@p0 AND MemberId=@p1 ORDER BY Version DESC LIMIT 1
             """, row => new IssuedQr(row.GetInt32(0), row.GetString(1), row.GetInt64(2),
-                new QrDestination(row.GetInt64(3), row.GetString(4), row.GetString(5)), row.IsDBNull(6)),
+                new QrDestination(row.GetInt64(3), row.GetString(4), row.GetString(5), row.GetString(7)), row.IsDBNull(6)),
             draft.Id, memberId).SingleOrDefault();
 
         var issued = latest is { Open: true };

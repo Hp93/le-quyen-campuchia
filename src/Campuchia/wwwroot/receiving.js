@@ -123,6 +123,17 @@ export function setupReceiving(request) {
     byId("receiving-ready").textContent = state.verified
       ? test ? "Đã xác minh · Có thể chia sẻ với mã QR thử nghiệm" : "Đã xác minh · Chia sẻ dùng tài khoản thử nghiệm"
       : "Chưa xác minh đầy đủ";
+    const check = state.reconciliation;
+    const date = check?.checkedThrough && new Intl.DateTimeFormat("vi-VN", {
+      dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh"
+    }).format(new Date(check.checkedThrough));
+    const reconciliation = byId("receiving-reconciliation");
+    reconciliation.hidden = !test;
+    reconciliation.textContent = "Đối soát giao dịch · " + (check?.status === "running" ? "Đang kiểm tra"
+      : check?.reason === "api_access_denied" || check?.reason === "account_unavailable" ? "Cần kiểm tra tài khoản"
+      : check?.status === "failed" || check?.status === "interrupted" ? "Sẽ thử lại"
+      : date ? "Đã kiểm tra đến " + date : "Chưa kiểm tra")
+      + (check?.truncated ? " · Chỉ kiểm tra giao dịch trong " + check.hours + " giờ gần nhất" : "");
     countdown();
   }
 
@@ -183,7 +194,7 @@ export function setupReceiving(request) {
   function poll() {
     if (dialog.open && !document.hidden && !summary.hidden && !busy) {
       countdown();
-      if (state?.webhook.state === "pending") action();
+      if (state?.webhook.state === "pending" || state?.environment === "test") action();
     }
   }
 

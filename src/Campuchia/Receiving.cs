@@ -7,7 +7,8 @@ using QRCoder;
 namespace Campuchia;
 
 public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay,
-    IConfiguration configuration, IWebHostEnvironment hosting, TimeProvider clock, ILogger<Receiving> logger, ShareUpdates updates)
+    IConfiguration configuration, IWebHostEnvironment hosting, TimeProvider clock, ILogger<Receiving> logger, ShareUpdates updates,
+    Events events, ReconciliationWake reconciliation)
 {
     private static readonly string[] Modes = ["test", "live"];
 
@@ -131,7 +132,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                 Database.Timestamp(clock.GetUtcNow().UtcDateTime));
 
             tx.Execute("""
-                INSERT INTO ReceivingProfiles VALUES (@p0,@p1,@p2,@p3,@p4,@p5)
+                INSERT INTO ReceivingProfiles (AccountId,Environment,Beneficiary,AccountNumber,ApiToken,WebhookSecret) VALUES (@p0,@p1,@p2,@p3,@p4,@p5)
                 ON CONFLICT(AccountId,Environment) DO UPDATE SET Beneficiary=excluded.Beneficiary,
                     AccountNumber=excluded.AccountNumber, ApiToken=excluded.ApiToken, WebhookSecret=excluded.WebhookSecret
                 """, owner, profile.Environment, Db(profile.Beneficiary), Db(profile.Number), Db(profile.Token), Db(profile.Secret));
@@ -141,6 +142,10 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                     (State IN ('pending','awaiting_confirmation') OR (Environment=@p1 AND
                     (@p2 OR (@p3 AND Kind IN ('recipient','api')) OR (@p4 AND Kind='webhook'))))
                 """, owner, profile.Environment, destinationChanged, tokenChanged, secretChanged);
+
+            if (destinationChanged)
+                tx.Execute("UPDATE ReceivingProfiles SET BankAccountUuid=NULL WHERE AccountId=@p0 AND Environment=@p1",
+                    owner, profile.Environment);
 
             tx.Execute("UPDATE ReceivingChecks SET Revision=@p2 WHERE AccountId=@p0 AND Environment=@p1",
                 owner, profile.Environment, revision);
@@ -263,9 +268,35 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             if (!api && accessFailed)
                 ClearPass(tx, owner, profile.Environment, "api");
 
+            if (state is ("passed" or "awaiting_confirmation") && result.BankAccountUuid is { } uuid)
+            {
+                var old = tx.Query("SELECT BankAccountUuid FROM ReceivingProfiles WHERE AccountId=@p0 AND Environment=@p1",
+                    row => row.IsDBNull(0) ? null : row.GetString(0), owner, request.Environment).Single();
+
+                if (old is not null && old != uuid)
+                {
+                    tx.Execute("UPDATE ReceivingSettings SET DestinationVersion=DestinationVersion+1 WHERE AccountId=@p0", owner);
+
+                    tx.Execute("""
+                        UPDATE PaymentRequests SET ClosedAt=@p1,CloseReason='destination_changed'
+                        WHERE ClosedAt IS NULL AND EventId IN (SELECT EventId FROM Events WHERE AccountId=@p0)
+                        """, owner, Database.Timestamp(clock.GetUtcNow().UtcDateTime));
+
+                    ClearPass(tx, owner, profile.Environment, api ? "recipient" : "api");
+
+                    ClearPass(tx, owner, profile.Environment, "webhook");
+                }
+
+                tx.Execute("UPDATE ReceivingProfiles SET BankAccountUuid=@p2 WHERE AccountId=@p0 AND Environment=@p1",
+                    owner, request.Environment, uuid);
+            }
+
             var snapshot = Snapshot(tx, owner);
 
             CommitAndNotify(tx, owner);
+
+            if (state == "passed")
+                reconciliation.Signal();
 
             logger.Log(state is "failed" or "expired" ? LogLevel.Warning : LogLevel.Information,
                 "SePay receiving check {Check} in {Environment} ended as {State}. Reason {Reason}. AttemptId {AttemptId}. TraceId {TraceId}",
@@ -315,6 +346,12 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         var check = Checks(tx, owner, environment).GetValueOrDefault("webhook");
 
+        if (notification.Id > 0 && tx.Number("""
+            SELECT 1 FROM WebhookProbes WHERE Environment=@p0 AND SePayId=@p1
+            UNION ALL SELECT 1 FROM BankReceipts WHERE Environment=@p0 AND WebhookTransactionId=@p1 LIMIT 1
+            """, environment, notification.Id) is not null)
+            return Results.Ok(new { success = true });
+
         var changed = false;
 
         if (check is { State: "pending" } && check.Target == target.Identity &&
@@ -337,11 +374,33 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         if (changed)
             CommitAndNotify(tx, owner);
+        else if (environment == "test" && !Diagnostic(notification.Code) && !Diagnostic(notification.Content))
+        {
+            var payment = new BankObservation(notification.Id, null, notification.Bank, notification.Number,
+                notification.Direction, notification.Amount, notification.Code, notification.Content,
+                notification.Reference, notification.Date, !string.IsNullOrWhiteSpace(notification.SubAccount));
+
+            if (notification.Id <= 0 || notification.Amount <= 0 || notification.Direction is not ("in" or "out") ||
+                string.IsNullOrWhiteSpace(notification.Bank) || string.IsNullOrWhiteSpace(notification.Number) || payment.BookingTime is null)
+                return Results.BadRequest();
+
+            var (_, eventId) = events.ApplyBankPayment(tx, owner, payment);
+
+            tx.Commit();
+
+            if (eventId is long id)
+                updates.Notify(id);
+        }
         else
             tx.Commit();
 
         return Results.Ok(new { success = true });
     }
+
+
+    private static bool Diagnostic(string? text) => text is not null &&
+        System.Text.RegularExpressions.Regex.IsMatch(text, @"CPC[A-Z0-9]{4}000[A-Z0-9]{2}",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
 
     private IResult RejectWebhook(string environment, string reason)
@@ -408,6 +467,16 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             recipient,
             api,
             webhook,
+            reconciliation = tx.Query("""
+                SELECT Status,LookbackHours,Truncated,FailureReason,
+                    (SELECT max(PeriodTo) FROM ReconciliationRuns s WHERE s.AccountId=r.AccountId
+                        AND s.Environment=r.Environment AND s.BankAccountUuid=r.BankAccountUuid AND s.Status='succeeded')
+                FROM ReconciliationRuns r JOIN ReceivingProfiles p USING (AccountId,Environment)
+                WHERE r.AccountId=@p0 AND r.Environment=@p1 AND r.BankAccountUuid IS p.BankAccountUuid
+                ORDER BY r.RunId DESC LIMIT 1
+                """, row => new { status = row.GetString(0), hours = row.GetInt32(1), truncated = row.GetBoolean(2),
+                    reason = row.IsDBNull(3) ? null : row.GetString(3), checkedThrough = row.IsDBNull(4) ? null : row.GetString(4) },
+                    owner, settings.Environment).SingleOrDefault(),
             verified = ReceivingReadiness.Passes(tx, owner, settings.Environment, settings.Revision,
                 tokenReadable, secretReadable, target.Identity)
         };

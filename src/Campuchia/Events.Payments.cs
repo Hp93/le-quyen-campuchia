@@ -35,12 +35,13 @@ public sealed partial class Events
         var members = view.Members.ToDictionary(member => member.Code);
 
         var entries = tx.Query("""
-            SELECT p.EntryId, m.MemberNo, m.DisplayName, p.Amount, p.Method, p.PaidAt, p.Reference, p.Reason,
-                   p.ActorAccountId, COALESCE(a.DisplayName, a.Name, 'Chủ nhóm'), p.RecordedAt,
+            SELECT p.EntryId, m.MemberNo, m.DisplayName, p.Amount, p.Method, p.PaidAt, COALESCE(p.Reference, b.ReferenceCode), p.Reason,
+                   p.ActorAccountId, COALESCE(a.DisplayName, a.Name, CASE WHEN p.Method='sepay' THEN 'SePay' ELSE 'Chủ nhóm' END), p.RecordedAt,
                    p.ReversesEntryId, r.EntryId
             FROM PaymentEntries p
             JOIN Members m ON m.MemberId = p.MemberId
-            JOIN Accounts a ON a.AccountId = p.ActorAccountId
+            LEFT JOIN BankReceipts b ON b.RequestId=p.RequestId AND b.Decision='credited'
+            LEFT JOIN Accounts a ON a.AccountId = p.ActorAccountId
             LEFT JOIN PaymentEntries r ON r.ReversesEntryId = p.EntryId
             WHERE p.EventId = @p0 ORDER BY p.EntryId DESC
             """, row => new
@@ -48,7 +49,7 @@ public sealed partial class Events
                 entryId = row.GetInt64(0), memberCode = ShortCode(row.GetInt32(1), 3), memberName = row.GetString(2),
                 amountVnd = row.GetInt64(3), method = row.GetString(4), paidAt = row.GetString(5),
                 reference = row.IsDBNull(6) ? null : row.GetString(6), reason = row.GetString(7),
-                actorId = row.GetInt64(8), actorName = row.GetString(9), recordedAt = row.GetString(10),
+                actorId = row.IsDBNull(8) ? (long?)null : row.GetInt64(8), actorName = row.GetString(9), recordedAt = row.GetString(10),
                 reversesEntryId = row.IsDBNull(11) ? (long?)null : row.GetInt64(11),
                 reversedByEntryId = row.IsDBNull(12) ? (long?)null : row.GetInt64(12)
             }, id);
@@ -64,7 +65,7 @@ public sealed partial class Events
                 entry.reference, entry.reason, entry.actorId, entry.actorName, entry.recordedAt, entry.reversesEntryId,
                 entry.reversedByEntryId,
                 breakdown = ReceiptBreakdown(tx, id, entry.reversesEntryId ?? entry.entryId),
-                canReverse = entry.reversesEntryId is null && entry.reversedByEntryId is null &&
+                canReverse = draft.CompletedAt is null && entry.method != "sepay" && entry.reversesEntryId is null && entry.reversedByEntryId is null &&
                     members.TryGetValue(entry.memberCode, out var member) && member.Status != "review" &&
                     CanReverseAmount(view, member, entry.amountVnd)
             }).ToArray()
@@ -86,6 +87,9 @@ public sealed partial class Events
         if (draft is null)
             return Results.NotFound();
 
+        if (draft.CompletedAt is not null)
+            return PaymentConflict("event_done", draft, tx);
+
         var reason = PaymentReason(input.Reason, 180);
 
         var paymentId = PositiveId(input.PaymentId, "paymentId");
@@ -103,7 +107,7 @@ public sealed partial class Events
             return existing.Reason == reason ? PaymentSaved(existing.Id, draft, tx)
                 : PaymentConflict("payment_already_reversed", draft, tx);
 
-        if (original.ReversesEntryId is not null)
+        if (original.ReversesEntryId is not null || original.Details.Method == "sepay")
             return PaymentConflict("payment_already_reversed", draft, tx);
 
         var memberCode = PaymentMemberCode(tx, id, original.Details.MemberId);
@@ -199,20 +203,39 @@ public sealed partial class Events
     private IResult CommitPayment(SqliteTransaction tx, Draft draft, long account, PaymentDetails details,
         string reason, long? reversesEntryId, IReadOnlyList<DueLine> lines)
     {
+        var requestId = reversesEntryId is null && details.Amount > 0
+            ? tx.Number("SELECT RequestId FROM PaymentRequests WHERE EventId=@p0 AND MemberId=@p1 AND ClosedAt IS NULL",
+                draft.Id, details.MemberId) : null;
+
+        var (entryId, current) = WritePayment(tx, draft, account, details, reason, reversesEntryId, lines, requestId);
+
+        var result = PaymentSaved(entryId, current, tx);
+
+        tx.Commit();
+
+        updates.Notify(draft.Id);
+
+        return result;
+    }
+
+
+    private (long EntryId, Draft Draft) WritePayment(SqliteTransaction tx, Draft draft, long? actor, PaymentDetails details,
+        string reason, long? reversesEntryId, IReadOnlyList<DueLine> lines, long? requestId)
+    {
         var journal = new Journal(tx, clock);
 
-        var recordedAt = Database.Timestamp(DateTime.UtcNow);
+        var recordedAt = Database.Timestamp(utcClock.GetUtcNow().UtcDateTime);
 
         if (lines.Count == 0 || lines.Sum(line => line.Amount) != details.Amount)
             throw new InvalidOperationException("Receipt does not reconcile with its dues.");
 
         var entryId = tx.Number("""
             INSERT INTO PaymentEntries (EventId, MemberId, ActorAccountId, ActionId,
-                Amount, Method, PaidAt, Reference, Reason, RecordedAt, ReversesEntryId)
-            VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)
+                Amount, Method, PaidAt, Reference, Reason, RecordedAt, ReversesEntryId, RequestId)
+            VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11)
             RETURNING EntryId
-            """, draft.Id, details.MemberId, account, journal.ActionId, details.Amount, details.Method, details.PaidAt,
-            (object?)details.Reference ?? DBNull.Value, reason, recordedAt, (object?)reversesEntryId ?? DBNull.Value)!.Value;
+            """, draft.Id, details.MemberId, (object?)actor ?? DBNull.Value, journal.ActionId, details.Amount, details.Method, details.PaidAt,
+            (object?)details.Reference ?? DBNull.Value, reason, recordedAt, (object?)reversesEntryId ?? DBNull.Value, (object?)requestId ?? DBNull.Value)!.Value;
 
         if (reversesEntryId is null)
         {
@@ -234,8 +257,8 @@ public sealed partial class Events
             RefreshDues(tx, journal, draft, lines.Select(line => line.ExpenseId).Distinct().ToArray(), details.MemberId);
         }
 
-        tx.Execute("UPDATE Events SET Revision = Revision + 1, UpdatedAt = @p0 WHERE EventId = @p1 AND AccountId = @p2",
-            recordedAt, draft.Id, account);
+        tx.Execute("UPDATE Events SET Revision = Revision + 1, UpdatedAt = @p0 WHERE EventId = @p1",
+            recordedAt, draft.Id);
 
         var current = draft with { Revision = draft.Revision + 1, UpdatedAt = recordedAt };
 
@@ -245,13 +268,7 @@ public sealed partial class Events
 
         CloseInvalidRequests(tx, current, current.View!);
 
-        var result = PaymentSaved(entryId, current, tx);
-
-        tx.Commit();
-
-        updates.Notify(draft.Id);
-
-        return result;
+        return (entryId, current);
     }
 
     private static PaymentEntry? FindPayment(SqliteTransaction tx, long eventId, string keyColumn, object key)

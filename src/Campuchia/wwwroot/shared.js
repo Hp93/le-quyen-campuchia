@@ -32,7 +32,7 @@ async function refresh() {
   try {
     while (pending) {
       pending = false;
-      const response = await fetch(path, { cache: "no-store" });
+      const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
       if (response.status === 404) {
         stream?.close();
         stream = undefined;
@@ -72,7 +72,14 @@ function revalidate() {
 }
 
 retry.onclick = revalidate;
+let pollTimer;
+function pollVisible() {
+  clearInterval(pollTimer);
+  if (!document.hidden) pollTimer = setInterval(refresh, 5000);
+}
+document.addEventListener("visibilitychange", () => { pollVisible(); if (!document.hidden) revalidate(); });
 window.addEventListener("focus", revalidate);
+pollVisible();
 window.addEventListener("online", revalidate);
 window.addEventListener("offline", () => message("Hãy kết nối lại để xem sự kiện.", true));
 window.addEventListener("pageshow", event => { if (event.persisted) revalidate(); });

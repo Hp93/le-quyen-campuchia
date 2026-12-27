@@ -65,6 +65,12 @@ public static class CampuchiaApp
 
         builder.Services.AddSingleton<ReceivingReadiness>();
 
+        builder.Services.AddSingleton<ReconciliationWake>();
+
+        builder.Services.AddSingleton(new ReconciliationLimit(builder.Configuration));
+
+        builder.Services.AddHostedService<Reconciliation>();
+
         builder.Services.ConfigureHttpClientDefaults(client =>
         {
             if (client.Name == nameof(SePay))
@@ -231,6 +237,12 @@ public static class CampuchiaApp
 
         events.MapPost("/{id:long}/changes/preview", async (long id, HttpContext context, Events store) =>
             store.PreviewCorrection(HostAccess.Account(context), id, await Body<DraftChange>(context)));
+
+        events.MapPost("/{id:long}/complete", async (long id, HttpContext context, Events store) =>
+            store.SetCompletion(HostAccess.Account(context), id, await Body<EventLifecycleChange>(context), true));
+
+        events.MapPost("/{id:long}/reopen", async (long id, HttpContext context, Events store) =>
+            store.SetCompletion(HostAccess.Account(context), id, await Body<EventLifecycleChange>(context), false));
 
         events.MapPost("/{id:long}/sharing", async (long id, HttpContext context, Events store) =>
             store.Share(HostAccess.Account(context), id, await Body<SharingChange>(context)));

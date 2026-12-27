@@ -7,7 +7,7 @@ const localClock = new Intl.DateTimeFormat("sv-SE", {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
   hourCycle: "h23", timeZone: "Asia/Ho_Chi_Minh"
 });
-const methods = { cash: "Tiền mặt", verified_bank: "Chuyển khoản đã xác minh" };
+const methods = { cash: "Tiền mặt", verified_bank: "Chuyển khoản đã xác minh", sepay: "SePay · Tự động" };
 const fieldIds = {
   method: "payment-method", paidAt: "payment-time", reason: "payment-reason", reference: "payment-reference"
 };
@@ -92,13 +92,23 @@ export function setupPayments({ request, eventPath, showEvent }) {
     else focusMember(action.member?.code);
   }
 
-  async function refreshHistory(message = "") {
+  let historyVersion = 0;
+  let lastHistory;
+  async function refreshHistory(message = "", background = false) {
+    const version = ++historyVersion;
     const entries = byId("payment-history-entries");
     const status = byId("payment-history-message");
-    status.textContent = "Đang tải…";
-    entries.replaceChildren();
+    if (!background) {
+      status.textContent = "Đang tải…";
+      entries.replaceChildren();
+    }
     try {
       const result = await request(path);
+      if (version !== historyVersion || !history.open) return;
+      const serialized = JSON.stringify(result);
+      if (background && lastHistory === serialized) return;
+      lastHistory = serialized;
+      entries.replaceChildren();
       for (const receipt of result.entries) {
         const row = element("article", undefined, "payment-entry wrap");
         const reversal = !!receipt.reversesEntryId;
@@ -142,6 +152,7 @@ export function setupPayments({ request, eventPath, showEvent }) {
       }
       status.textContent = message || (result.entries.length ? "" : "Chưa có khoản thanh toán nào.");
     } catch (error) {
+      if (background || version !== historyVersion || !history.open) return;
       status.textContent = error.message;
       const retry = element("button", "Thử lại", "outline");
       retry.type = "button";
@@ -151,8 +162,23 @@ export function setupPayments({ request, eventPath, showEvent }) {
     if (message && history.open) status.focus();
   }
 
+  let historyTimer;
+  function pollHistory() {
+    clearInterval(historyTimer);
+    if (!history.open || document.hidden) return;
+    historyTimer = setInterval(() => refreshHistory("", true), 5000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    pollHistory();
+    if (!document.hidden && history.open) refreshHistory("", true);
+  });
+  window.addEventListener("focus", () => {
+    if (history.open && !document.hidden) refreshHistory("", true);
+  });
+  history.addEventListener("close", () => { historyVersion++; pollHistory(); });
   historyButton.onclick = () => {
     history.showModal();
+    pollHistory();
     void refreshHistory();
   };
   history.onclose = () => historyButton.focus();
@@ -254,7 +280,7 @@ export function setupPayments({ request, eventPath, showEvent }) {
       const current = await request(eventPath);
       const latest = current.view.members.find(row => row.code === balance.code);
       const lines = current.openDues.filter(line => line.memberCode === balance.code);
-      if (!lines.length || latest?.status !== (refund ? "refund_due" : "due") ||
+      if (current.completedAt || !lines.length || latest?.status !== (refund ? "refund_due" : "due") ||
           (!refund && !current.bill.members.some(row => row.id === member.id))) {
         showEvent(current);
         byId("save-status").textContent = "Thành viên này không còn khoản có thể xác nhận.";

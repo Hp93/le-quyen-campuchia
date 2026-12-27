@@ -1,8 +1,12 @@
 import { element, money } from "./breakdown.js";
 import { icon } from "./icons.js";
 
-function button(label, action, style = "outline") {
+function button(label, action, style = "outline", symbol) {
   const control = element("button", label, style);
+  if (symbol) {
+    control.classList.add("icon-label");
+    control.prepend(icon(symbol));
+  }
   control.type = "button";
   control.onclick = action;
   return control;
@@ -76,7 +80,7 @@ export function paymentQr(renderBill) {
     image.alt = "Mã VietQR thử nghiệm";
     imageUrl = URL.createObjectURL(blob);
     image.src = imageUrl;
-    const fields = element("div", undefined, "qr-fields");
+    const fields = element("div", undefined, "qr-fields breakdown");
     for (const [label, value] of [
       ["Ngân hàng", payment.bank], ["Người nhận", payment.beneficiary],
       ["Số tài khoản", payment.accountNumber], ["Nội dung", payment.reference]
@@ -88,7 +92,8 @@ export function paymentQr(renderBill) {
     const summary = element("div", undefined, "qr-summary");
     summary.append(element("p", money(payment.amount), "qr-amount"), warning, image);
     details.append(summary, fields);
-    setActions(button("Lưu ảnh", () => check("save")), button("Kiểm tra trạng thái", () => check("check"), "primary"));
+    setActions(button("Lưu ảnh", () => check("save"), "outline", "save"),
+      button("Kiểm tra trạng thái", () => check("check"), "primary", "history"));
     showPending(checked);
   }
 
@@ -124,6 +129,7 @@ export function paymentQr(renderBill) {
       if (!member?.qrKey || member.qrKey !== current.key) {
         clear();
         if (!view) notice.textContent = "Không tìm thấy sự kiện";
+        else if (view.status === "complete") notice.textContent = "Đã hoàn tất";
         else if (member?.status === "paid") notice.textContent = "✓ Đã thanh toán";
         else if (member?.status === "review") notice.textContent = "Đang kiểm tra · Vui lòng không chuyển thêm";
         else if (member?.status === "refund_due") notice.textContent = "Cần hoàn tiền";

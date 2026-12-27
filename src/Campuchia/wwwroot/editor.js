@@ -110,7 +110,7 @@ async function request(path, body, headers) {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": token, ...headers },
     body: JSON.stringify(body)
-  } : {});
+  } : { cache: "no-store", signal: AbortSignal.timeout(5000) });
   if (response.status === 401 || response.status === 403) {
     location.replace("/sign-in");
     throw new Error("Vui lòng đăng nhập lại.");
@@ -154,7 +154,7 @@ function showList(events) {
     const status = element("td");
     const badge = element("span", undefined, "event-badge");
     status.dataset.label = headings.at(-1);
-    renderEventStatus(badge, item.shareStatus === "draft" ? "draft" : item.status);
+    renderEventStatus(badge, item.status === "complete" ? item.status : item.shareStatus === "draft" ? "draft" : item.status);
     status.append(badge);
     row.append(status);
     row.onclick = event => { if (!event.target.closest("a")) link.click(); };
@@ -168,7 +168,10 @@ function showEvent(saved) {
   document.title = saved.title + " · Campuchia";
   byId("event-title").textContent = saved.title;
   const { bill, result, view } = saved;
-  renderEventStatus(byId("event-state"), saved.shareStatus === "draft" ? "draft" : view.status);
+  const complete = !!saved.completedAt;
+  renderEventStatus(byId("event-state"), complete ? "complete" : saved.shareStatus === "draft" ? "draft" : view.status);
+  for (const id of ["edit-details", "add-member", "add-expense"]) byId(id).hidden = complete;
+  byId("event-lifecycle").textContent = complete ? "Mở lại sự kiện" : "Hoàn tất sự kiện";
   const date = element("span", undefined, "icon-label");
   date.append(icon("calendar"), document.createTextNode(displayDate(saved.date)));
   const people = element("span", undefined, "icon-label");
@@ -196,7 +199,7 @@ function showEvent(saved) {
   progress.hidden = !owing.length;
   progress.textContent = settled + "/" + owing.length + " đã thanh toán";
   const roster = byId("roster");
-  roster.replaceChildren(...memberRows(roster, view, {
+  roster.replaceChildren(...memberRows(roster, view, complete ? undefined : {
     members: new Map(bill.members.map(member => [member.code, member])),
     editMember: member => openEditor("member", member),
     confirmPayment: openPayment,
@@ -208,7 +211,7 @@ function showEvent(saved) {
   const updated = byId("event-updated");
   updated.dateTime = view.updatedAt;
   updated.replaceChildren(icon("clock"), document.createTextNode(displayUpdateTime(view.updatedAt)));
-  renderExpenses(byId("expenses"), bill.expenses, expense => openEditor("expense", expense));
+  renderExpenses(byId("expenses"), bill.expenses, complete ? undefined : expense => openEditor("expense", expense));
 }
 
 function stat(symbol, label, amount, id) {
@@ -733,4 +736,89 @@ for (const [id, name] of Object.entries({
   byId(id).prepend(icon(name));
 }
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
-loadPage().catch(pageError);
+const lifecycleDialog = byId("lifecycle-dialog");
+let lifecycleSnapshot;
+
+function showLifecycle(snapshot) {
+  lifecycleSnapshot = snapshot;
+  const complete = !!snapshot.completedAt;
+  byId("lifecycle-title").textContent = complete ? "Mở lại sự kiện" : "Hoàn tất sự kiện";
+  const members = snapshot.view.members;
+  const sum = key => members.reduce((total, member) => total + (member[key] ?? 0), 0);
+  byId("lifecycle-summary").replaceChildren(
+    moneyLine("Còn phải thu", sum("dueVnd")),
+    moneyLine("Cần hoàn lại", sum("refundDueVnd")),
+    element("p", "Đang kiểm tra · " + members.filter(member => member.status === "review").length),
+    element("p", complete ? "Có thể tiếp tục chỉnh sửa và nhận thanh toán."
+      : "Các khoản chưa thanh toán sẽ được giữ lại. Sự kiện sẽ ngừng nhận thanh toán cho đến khi bạn mở lại.")
+  );
+}
+
+byId("event-lifecycle").onclick = () => {
+  showLifecycle(accepted);
+  byId("lifecycle-error").textContent = "";
+  lifecycleDialog.showModal();
+};
+byId("lifecycle-cancel").onclick = () => lifecycleDialog.close();
+byId("lifecycle-confirm").onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await request(eventPath + (lifecycleSnapshot.completedAt ? "/reopen" : "/complete"),
+      { revision: lifecycleSnapshot.revision });
+    showEvent(result.conflict ?? result);
+    if (result.conflict) {
+      showLifecycle(result.conflict);
+      byId("lifecycle-error").textContent = "Số dư đã thay đổi. Vui lòng kiểm tra lại.";
+    } else lifecycleDialog.close();
+  } catch (error) {
+    byId("lifecycle-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
+let refreshing = false;
+let lastList;
+async function refreshSaved() {
+  if (refreshing || document.hidden || busy) return;
+  refreshing = true;
+  const before = accepted;
+  try {
+    if (before) {
+      const latest = await request(eventPath);
+      if (!document.hidden && !busy && accepted === before &&
+          (latest.revision !== before.revision || latest.shareStatus !== before.shareStatus)) {
+        showEvent(latest);
+        if (dialog.open) {
+          const warning = byId("conflict");
+          warning.textContent = "Số dư đã thay đổi. Vui lòng kiểm tra lại.";
+          warning.hidden = false;
+        }
+      }
+    } else if (location.pathname === "/") {
+      const rows = await request(eventsPath);
+      const serialized = JSON.stringify(rows);
+      if (!document.hidden && lastList !== serialized) {
+        lastList = serialized;
+        showList(rows);
+      }
+    }
+    if (friendPreviewDialog.open && previewEventPath) {
+      await refreshFriendPreview(previewStream ? new URL(previewStream.url).pathname.replace(/\/updates$/, "") : previewEventPath);
+      previewQr.refresh();
+    }
+  } catch {
+    // The next visible check can recover from a temporary connection failure.
+  } finally {
+    refreshing = false;
+  }
+}
+let savedTimer;
+function pollSaved() {
+  clearInterval(savedTimer);
+  if (!document.hidden) savedTimer = setInterval(refreshSaved, 5000);
+}
+document.addEventListener("visibilitychange", () => { pollSaved(); refreshSaved(); });
+window.addEventListener("focus", refreshSaved);
+loadPage().then(pollSaved).catch(pageError);

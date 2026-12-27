@@ -20,7 +20,7 @@ public sealed partial class Events
         if (draft is null)
             return Results.NotFound();
 
-        if (draft.Revision != change.Revision)
+        if (draft.CompletedAt is not null || draft.Revision != change.Revision)
             return Results.Conflict(OwnerState(tx, draft));
 
         VerifyDues(tx, draft);

@@ -43,6 +43,7 @@
             <button class="primary icon-label" id="share-event">Chia sẻ</button>
             <button class="outline icon-label" id="edit-details">Sửa thông tin</button>
             <button class="outline icon-label" id="open-preview">Bạn bè</button>
+            <button type="button" class="outline" id="event-lifecycle">Hoàn tất sự kiện</button>
           </div>
         </div>
       </div>
@@ -72,6 +73,17 @@
       <p id="save-status" role="status"></p>
     </div>
   </main>
+  <dialog id="lifecycle-dialog" aria-labelledby="lifecycle-title">
+    <header><h2 id="lifecycle-title"></h2></header>
+    <section class="dialog-body">
+      <div id="lifecycle-summary"></div>
+      <p id="lifecycle-error" class="error" role="alert"></p>
+    </section>
+    <footer>
+      <button type="button" id="lifecycle-cancel">Hủy</button>
+      <button type="button" id="lifecycle-confirm" class="primary">Xác nhận</button>
+    </footer>
+  </dialog>
   <dialog id="editor" aria-labelledby="dialog-title">
     <form novalidate>
       <h2 id="dialog-title"></h2>
@@ -248,6 +260,7 @@
             </div>
             <p id="receiving-countdown" class="hint"></p>
           </div>
+          <p id="receiving-reconciliation" aria-live="polite"></p>
           <button type="button" id="receiving-test-sepay" class="primary">Kiểm tra SePay</button>
         </section>
       </div>

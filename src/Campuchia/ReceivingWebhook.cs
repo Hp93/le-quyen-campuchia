@@ -25,13 +25,25 @@ public static class ReceivingWebhook
 
         try
         {
-            var body = await ReadBounded(context.Request.Body, limit, context.RequestAborted);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+
+            var body = await ReadBounded(context.Request.Body, limit, deadline.Token);
 
             return receiving.Accept(environment, context.Request.Headers, body);
+        }
+        catch (OperationCanceledException)
+        {
+            return Results.StatusCode(408);
         }
         catch (BodyLimitException)
         {
             return Results.StatusCode(413);
+        }
+        catch (Exception error) when (error is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
+        {
+            return Results.StatusCode(503);
         }
         catch (JsonException)
         {
@@ -81,10 +93,10 @@ public static class ReceivingWebhook
             throw new JsonException();
 
         return new(Number("id"), String("gateway"), String("accountNumber"), String("transferType"),
-            Number("transferAmount"), String("code"), String("content"));
+            Number("transferAmount"), String("code"), String("content"), String("referenceCode"), String("transactionDate"), String("subAccount"));
 
         string? String(string name) => json.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String
-            ? field.GetString() : null;
+            ? field.GetString() : !json.TryGetProperty(name, out field) || field.ValueKind == JsonValueKind.Null ? null : throw new JsonException();
 
         long Number(string name) => json.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Number &&
             field.TryGetInt64(out var number) ? number : 0;
@@ -115,5 +127,5 @@ public static class ReceivingWebhook
 
 
     public sealed record Notification(long Id, string? Bank, string? Number, string? Direction, long Amount,
-        string? Code, string? Content);
+        string? Code, string? Content, string? Reference, string? Date, string? SubAccount);
 }
