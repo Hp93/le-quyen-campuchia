@@ -27,16 +27,19 @@ const expenseTypes = [
 export function renderExpenses(container, expenses, editExpense) {
   const rows = expenses.map(expense => {
     const type = expenseTypes.find(([pattern]) => pattern.test(expense.label))?.[1] ?? "wallet";
-    const row = element("button", undefined, "expense");
-    row.type = "button";
+    const row = element(editExpense ? "button" : "div", undefined, "expense");
+    if (editExpense) row.type = "button";
     row.dataset.id = expense.id;
-    row.setAttribute("aria-label", "Sửa khoản chi " + expense.label);
+    if (editExpense) row.setAttribute("aria-label", "Sửa khoản chi " + expense.label);
     const tile = element("span", undefined, "icon-tile " + type);
     tile.append(icon(type));
     const label = element("span", expense.label, "expense-label wrap");
     label.append(element("small", expense.participantIds.length + " người"));
-    row.append(tile, label, element("span", money(expense.amount), "amount"), icon("right"));
-    row.onclick = () => editExpense(expense);
+    row.append(tile, label, element("span", money(expense.amount), "amount"));
+    if (editExpense) {
+      row.append(icon("right"));
+      row.onclick = () => editExpense(expense);
+    }
     return row;
   });
   container.replaceChildren(...(rows.length ? rows : [element("p", "Chưa có khoản chi.", "empty")]));

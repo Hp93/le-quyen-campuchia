@@ -29,7 +29,18 @@ public class SettlementReader
             WHERE EventId = @p0 AND PaymentEntryId IS NULL AND SupersededAt IS NULL GROUP BY MemberId
             """, row => (Id: row.GetInt64(0).ToString(), Amount: row.GetInt64(1)), eventId);
 
-        return new SettlementFacts(payments.ToDictionary(p => p.MemberId, p => new MemberSettlement(p.Amount, Refunded: p.Refunded)),
+        var facts = payments.ToDictionary(p => p.MemberId, p => new MemberSettlement(p.Amount, Refunded: p.Refunded));
+
+        var holds = transaction.Query("""
+            SELECT DISTINCT q.MemberId FROM BankReceipts b JOIN PaymentRequests q USING (RequestId)
+            WHERE q.EventId = @p0 AND b.Decision IN ('underpaid','retired')
+            """, row => row.GetInt64(0).ToString(), eventId);
+
+        foreach (var member in holds)
+            facts[member] = (facts.GetValueOrDefault(member) ?? new MemberSettlement(0, HasPaymentHistory: false))
+                with { UnderReview = true };
+
+        return new SettlementFacts(facts,
             OpenBalances: open.ToDictionary(row => row.Id, row => row.Amount));
     }
 }
@@ -110,8 +121,8 @@ public sealed record FriendView(string Title, string Date, int ActiveMemberCount
 
         var updatedAt = string.CompareOrdinal(facts.UpdatedAt, draft.UpdatedAt) > 0 ? facts.UpdatedAt! : draft.UpdatedAt;
 
-        return new FriendView(draft.Title, draft.Date, bill.Members.Length, payable,
-            payable > 0 || pendingReason is not null ? "ongoing" : "complete", pendingReason, updatedAt, members,
+        return new FriendView(draft.Title, draft.Date, bill.Members.Length, draft.CompletedAt is null ? payable : 0,
+            draft.CompletedAt is null ? "ongoing" : "complete", pendingReason, updatedAt, members,
             new FriendHostDetail(costs[bill.HostId].ParticipationVnd, result.HostRemainderVnd, refunds));
     }
 

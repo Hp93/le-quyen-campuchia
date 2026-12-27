@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Campuchia;
 
-public sealed class SePay(HttpClient http, ILogger<SePay> logger)
+public sealed partial class SePay(HttpClient http, ILogger<SePay> logger)
 {
     public async Task<LinkedAccount> Find(string environment, string token, string number, CancellationToken cancellation)
     {
@@ -103,7 +103,9 @@ public sealed class SePay(HttpClient http, ILogger<SePay> logger)
                     : null;
 
                 match = reason is null && item.TryGetProperty("account_holder_name", out var name)
-                    ? new(null, name.GetString()) : new(reason);
+                    ? item.TryGetProperty("id", out var id) && Guid.TryParse(id.GetString(), out var uuid)
+                        ? new(null, name.GetString(), BankAccountUuid: uuid.ToString("D")) : new("unusable_link")
+                    : new(reason);
             }
 
             var pagination = root.GetProperty("meta").GetProperty("pagination");
@@ -135,4 +137,4 @@ public sealed class SePay(HttpClient http, ILogger<SePay> logger)
     private static bool UsesBankApi(string? type) => type is "api" or "api+sms";
 }
 
-public sealed record LinkedAccount(string? Reason, string? Holder = null, DateTimeOffset? RetryAfter = null);
+public sealed record LinkedAccount(string? Reason, string? Holder = null, DateTimeOffset? RetryAfter = null, string? BankAccountUuid = null);

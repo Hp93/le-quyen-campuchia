@@ -2,6 +2,7 @@
 
 ## Database
 
+- Update `document/database-schema.md` in the same change as any database schema change. Keep the documented tables, columns, relationships, constraints and indexes in sync with the schema definition.
 - During development, assume all data follows the latest schema. Apply schema changes directly to the schema definition and use fresh test databases. Do not add migrations, backfills or compatibility code for earlier schemas or data.
 - Monetary amount column's name should not contains currency subfix. Store the numeric amount only. If system uses single currency, assume that's the currency. If system supports multiple currency, add a `Currency` column. For example, if the column stores amount, and system uses VND, then the name should be `Amount`, not `AmountVND`.
 

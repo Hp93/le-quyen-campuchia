@@ -47,7 +47,7 @@ public partial class PrivateEventTests
 
         Assert.Equal("draft", paid.ShareStatus);
 
-        Assert.Equal("complete", paid.View!.Status);
+        Assert.Equal("ongoing", paid.View!.Status);
 
         using var privateLink = await guest.GetAsync("/api/shared/PAY1");
 
@@ -165,7 +165,7 @@ public partial class PrivateEventTests
         var reversed = await Confirm(owner, path + "/reverse",
             new ReversePayment(receipt.EntryId, "Mistaken receipt"));
 
-        Assert.Equal("complete", reversed.Draft.View!.Status);
+        Assert.Equal("ongoing", reversed.Draft.View!.Status);
 
         Assert.Equal("002", reversed.Draft.View.Members[1].Code);
 

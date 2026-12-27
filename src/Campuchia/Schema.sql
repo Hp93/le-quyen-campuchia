@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS ReceivingProfiles (
     AccountNumber TEXT CHECK (length(AccountNumber) BETWEEN 6 AND 20 AND AccountNumber NOT GLOB '*[^0-9]*'),
     ApiToken BLOB,
     WebhookSecret BLOB,
+    BankAccountUuid TEXT,
     CHECK ((Beneficiary IS NULL) = (AccountNumber IS NULL)),
     PRIMARY KEY (AccountId, Environment)
 ) STRICT;
@@ -77,6 +78,8 @@ CREATE TABLE IF NOT EXISTS Events (
     Revision INTEGER NOT NULL DEFAULT 1 CHECK (Revision >= 1),
     LastMemberNo INTEGER NOT NULL DEFAULT 0 CHECK (LastMemberNo BETWEEN 0 AND 46655),
     UpdatedAt TEXT NOT NULL,
+    CompletedAt TEXT,
+    CollectionCycle INTEGER NOT NULL DEFAULT 1 CHECK (CollectionCycle > 0),
     ShareStatus TEXT NOT NULL DEFAULT 'draft' CHECK (ShareStatus IN ('draft', 'on', 'off')),
     UNIQUE (AccountId, CreateKey)
 ) STRICT;
@@ -122,12 +125,15 @@ CREATE TABLE IF NOT EXISTS PaymentRequests (
     DestinationVersion INTEGER NOT NULL CHECK (DestinationVersion > 0),
     Bank TEXT NOT NULL CHECK (Bank = 'TPBank'),
     AccountNumber TEXT NOT NULL CHECK (length(AccountNumber) BETWEEN 6 AND 20 AND AccountNumber NOT GLOB '*[^0-9]*'),
+    BankAccountUuid TEXT NOT NULL,
+    CollectionCycle INTEGER NOT NULL CHECK (CollectionCycle > 0),
     Beneficiary TEXT NOT NULL CHECK (length(Beneficiary) BETWEEN 1 AND 60),
     IssuedAt TEXT NOT NULL,
     ClosedAt TEXT,
-    CloseReason TEXT CHECK (CloseReason IN ('paid','balance_changed','member_removed','destination_changed','review')),
+    CloseReason TEXT CHECK (CloseReason IN ('paid','balance_changed','member_removed','destination_changed','review','event_done')),
     CHECK ((ClosedAt IS NULL) = (CloseReason IS NULL)),
     UNIQUE (EventId, MemberId, Version),
+    UNIQUE (EventId, MemberId, RequestId),
     FOREIGN KEY (EventId, MemberId) REFERENCES Members(EventId, MemberId)
 ) STRICT;
 
@@ -137,10 +143,10 @@ CREATE TABLE IF NOT EXISTS PaymentEntries (
     EntryId INTEGER PRIMARY KEY AUTOINCREMENT CHECK (EntryId > 0),
     EventId INTEGER NOT NULL REFERENCES Events(EventId),
     MemberId INTEGER NOT NULL,
-    ActorAccountId INTEGER NOT NULL REFERENCES Accounts(AccountId),
+    ActorAccountId INTEGER REFERENCES Accounts(AccountId),
     ActionId TEXT NOT NULL UNIQUE CHECK (length(ActionId) = 36),
     Amount INTEGER NOT NULL CHECK (Amount <> 0 AND Amount BETWEEN -9007199254740991 AND 9007199254740991),
-    Method TEXT NOT NULL CHECK (Method IN ('cash', 'verified_bank')),
+    Method TEXT NOT NULL CHECK (Method IN ('cash', 'verified_bank', 'sepay')),
     PaidAt TEXT NOT NULL,
     Reference TEXT CHECK (Reference IS NULL OR (Method = 'verified_bank' AND length(Reference) BETWEEN 1 AND 60)),
     Reason TEXT NOT NULL CHECK (
@@ -148,6 +154,11 @@ CREATE TABLE IF NOT EXISTS PaymentEntries (
     ),
     RecordedAt TEXT NOT NULL,
     ReversesEntryId INTEGER UNIQUE CHECK (ReversesEntryId < EntryId),
+    RequestId INTEGER UNIQUE,
+    CHECK ((Method = 'sepay' AND ActorAccountId IS NULL AND Amount > 0 AND RequestId IS NOT NULL
+        AND Reference IS NULL AND ReversesEntryId IS NULL) OR (Method <> 'sepay' AND ActorAccountId IS NOT NULL)),
+    CHECK (RequestId IS NULL OR (Amount > 0 AND ReversesEntryId IS NULL)),
+    FOREIGN KEY (EventId, MemberId, RequestId) REFERENCES PaymentRequests(EventId, MemberId, RequestId),
     UNIQUE (EventId, MemberId, EntryId),
     FOREIGN KEY (EventId, MemberId) REFERENCES Members(EventId, MemberId),
     FOREIGN KEY (EventId, MemberId, ReversesEntryId) REFERENCES PaymentEntries(EventId, MemberId, EntryId)
@@ -234,3 +245,53 @@ CREATE TABLE IF NOT EXISTS MemberDuesJournal (
 
 CREATE INDEX IF NOT EXISTS MemberDuesJournalByAction ON MemberDuesJournal(ActionId, JournalId);
 CREATE INDEX IF NOT EXISTS MemberDuesJournalBySource ON MemberDuesJournal(DueId, JournalId);
+
+CREATE TABLE IF NOT EXISTS ReconciliationRuns (
+    RunId INTEGER PRIMARY KEY,
+    AccountId INTEGER NOT NULL,
+    Environment TEXT NOT NULL CHECK (Environment = 'test'),
+    BankAccountUuid TEXT,
+    Trigger TEXT NOT NULL CHECK (Trigger IN ('startup','scheduled','retry','verified')),
+    StartedAt TEXT NOT NULL,
+    CompletedAt TEXT,
+    PeriodFrom TEXT,
+    PeriodTo TEXT,
+    LookbackHours INTEGER NOT NULL CHECK (LookbackHours > 0),
+    Truncated INTEGER NOT NULL DEFAULT 0 CHECK (Truncated IN (0,1)),
+    Status TEXT NOT NULL CHECK (Status IN ('running','succeeded','failed','interrupted','skipped')),
+    TransactionsRetrieved INTEGER NOT NULL DEFAULT 0 CHECK (TransactionsRetrieved >= 0),
+    PaymentsConfirmed INTEGER NOT NULL DEFAULT 0 CHECK (PaymentsConfirmed >= 0),
+    ReviewsCreated INTEGER NOT NULL DEFAULT 0 CHECK (ReviewsCreated >= 0),
+    TransactionsIgnored INTEGER NOT NULL DEFAULT 0 CHECK (TransactionsIgnored >= 0),
+    FailureReason TEXT,
+    CHECK ((Status = 'running') = (CompletedAt IS NULL)),
+    CHECK ((PeriodFrom IS NULL AND PeriodTo IS NULL) OR
+        (PeriodFrom IS NOT NULL AND PeriodTo IS NOT NULL AND BankAccountUuid IS NOT NULL
+        AND unixepoch(PeriodTo) - unixepoch(PeriodFrom) BETWEEN 0 AND LookbackHours * 3600)),
+    CHECK (TransactionsRetrieved = PaymentsConfirmed + ReviewsCreated + TransactionsIgnored),
+    FOREIGN KEY (AccountId, Environment) REFERENCES ReceivingProfiles(AccountId, Environment)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ReconciliationCheckpoint
+ON ReconciliationRuns(AccountId, Environment, BankAccountUuid, Status, PeriodTo DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS RunningReconciliation
+ON ReconciliationRuns(AccountId, Environment) WHERE Status = 'running';
+
+CREATE TABLE IF NOT EXISTS BankReceipts (
+    ReceiptId INTEGER PRIMARY KEY,
+    RequestId INTEGER NOT NULL UNIQUE REFERENCES PaymentRequests(RequestId),
+    Environment TEXT NOT NULL CHECK (Environment = 'test'),
+    WebhookTransactionId INTEGER CHECK (WebhookTransactionId > 0),
+    ApiTransactionId TEXT CHECK (length(ApiTransactionId) = 36),
+    Amount INTEGER NOT NULL CHECK (Amount > 0),
+    PaidAt TEXT NOT NULL,
+    ReceivedAt TEXT NOT NULL,
+    ReferenceCode TEXT,
+    Decision TEXT NOT NULL CHECK (Decision IN ('credited','underpaid','retired')),
+    RunId INTEGER REFERENCES ReconciliationRuns(RunId),
+    CHECK ((WebhookTransactionId IS NULL) <> (ApiTransactionId IS NULL)),
+    CHECK ((ApiTransactionId IS NULL) = (RunId IS NULL)),
+    UNIQUE (Environment, WebhookTransactionId),
+    UNIQUE (Environment, ApiTransactionId)
+) STRICT;

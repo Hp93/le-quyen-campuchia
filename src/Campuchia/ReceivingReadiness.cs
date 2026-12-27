@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Campuchia;
 
-internal sealed record QrDestination(long Version, string AccountNumber, string Beneficiary);
+internal sealed record QrDestination(long Version, string AccountNumber, string Beneficiary, string BankAccountUuid);
 
 public sealed class ReceivingReadiness(IConfiguration configuration, IWebHostEnvironment hosting, ReceivingKeys keys)
 {
@@ -14,15 +14,15 @@ public sealed class ReceivingReadiness(IConfiguration configuration, IWebHostEnv
             return null;
 
         var profile = tx.Query("""
-            SELECT s.AccountId,s.Revision,s.DestinationVersion,p.AccountNumber,p.Beneficiary,p.ApiToken,p.WebhookSecret
+            SELECT s.AccountId,s.Revision,s.DestinationVersion,p.AccountNumber,p.Beneficiary,p.ApiToken,p.WebhookSecret,p.BankAccountUuid
             FROM Events e JOIN ReceivingSettings s ON s.AccountId=e.AccountId
             JOIN ReceivingProfiles p ON p.AccountId=s.AccountId AND p.Environment=s.Environment
             WHERE e.EventId=@p0 AND s.Environment='test' AND s.DestinationVersion>0
-              AND p.AccountNumber IS NOT NULL AND p.Beneficiary IS NOT NULL
+              AND p.BankAccountUuid IS NOT NULL AND p.AccountNumber IS NOT NULL AND p.Beneficiary IS NOT NULL
               AND s.AccountId=(SELECT CASE WHEN COUNT(*)=1 THEN MAX(AccountId) END FROM Accounts
                                WHERE Provider='Google' AND Email=@p1 COLLATE NOCASE)
             """, r => (Owner: r.GetInt64(0), Revision: r.GetInt64(1),
-                Destination: new QrDestination(r.GetInt64(2), r.GetString(3), r.GetString(4)),
+                Destination: new QrDestination(r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(7)),
                 Token: r.IsDBNull(5) ? null : (byte[])r[5], Secret: r.IsDBNull(6) ? null : (byte[])r[6]),
             eventId, email).SingleOrDefault();
 

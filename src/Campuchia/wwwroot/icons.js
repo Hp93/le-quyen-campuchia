@@ -19,6 +19,8 @@ const paths = {
   taxi: "M3 17v-5l3-7h12l3 7v5H3zm0-6h18M6 17v3m12-3v3M6 14h1m10 0h1",
   qr: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 14h3v3m-7 4h3m4-3v3h-2",
   close: "M6 6l12 12M18 6 6 18",
+  save: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  history: "M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l4 2",
   copy: "M9 9h12v12H9zM5 15H3V3h12v2",
   eye: "M2 12Q12-4 22 12 12 28 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   logout: "M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5",

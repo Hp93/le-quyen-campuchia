@@ -1,5 +1,6 @@
 """Run against the isolated HTTPS fixture started by Campuchia.IntegrationTests --serve-drafts."""
 import argparse
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -510,7 +511,7 @@ def check_sharing(browser):
     expect(manage.locator("#collect")).to_have_text("0 ₫")
     for viewer in (left, right):
         expect(viewer.locator(".friend-row.paid")).to_contain_text("Đã thanh toán")
-        expect(viewer.locator(".friend-event-status")).to_have_text("Đã hoàn tất")
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
         assert viewer.get_by_text("001845").count() == 0
     manage.locator(".expense").first.click()
     manage.locator("#amount").fill("600000")
@@ -535,7 +536,7 @@ def check_sharing(browser):
     expect(manage.locator("#save-status")).to_have_text("Đã ghi nhận hoàn tiền.")
     for viewer in (left, right):
         expect(viewer.locator(".friend-row.refunded")).to_contain_text("Đã hoàn tiền")
-        expect(viewer.locator(".friend-event-status")).to_have_text("Đã hoàn tất")
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
         assert viewer.get_by_text("Đã hoàn tiền mặt").count() == 0
     manage.locator("#open-payment-history").click()
     expect(manage.locator("#payment-history-entries")).to_contain_text("001845")
@@ -556,7 +557,7 @@ def check_sharing(browser):
         expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
     manage.set_viewport_size({"width": 1280, "height": 800})
     assert manage.locator(".event-members").bounding_box()["x"] < manage.locator(".event-expenses").bounding_box()["x"]
-    # A bill with expenses shared only by the host is complete.
+    # The owner completes the event after removing the last unpaid dues.
     saved = owner.request.get(events + "/" + event_id).json()
     for expense in saved["bill"]["expenses"]:
         command = {
@@ -570,6 +571,8 @@ def check_sharing(browser):
             **auth, "X-Correction-Preview": comparison.json()["previewToken"]
         }, data=command).json()
     manage.reload()
+    manage.locator("#event-lifecycle").click()
+    manage.locator("#lifecycle-confirm").click()
     expect(manage.locator("#event-state.complete .ic")).to_be_visible()
     for viewer in (left, right):
         expect(viewer.locator(".friend-event-status.complete .ic")).to_be_visible()
@@ -703,6 +706,14 @@ def check_payment_qr(browser):
         expect(page.locator(".payment-qr [role=status]")).to_have_text(
             "Đang chờ ngân hàng xác nhận. Giữ nguyên số tiền và nội dung chuyển khoản."
         )
+        expect(page.locator(".qr-fields.breakdown")).to_contain_text("0012345678")
+        for label in ("Lưu ảnh", "Kiểm tra trạng thái"):
+            expect(page.get_by_role("button", name=label).locator("svg")).to_be_visible()
+        assert page.locator(".friend-event-status").evaluate(
+            "(badge) => ['color', 'backgroundColor', 'fontWeight', 'fontSize'].map(key => getComputedStyle(badge)[key])"
+        ) == manage.locator("#event-state").evaluate(
+            "(badge) => ['color', 'backgroundColor', 'fontWeight', 'fontSize'].map(key => getComputedStyle(badge)[key])"
+        )
         expect(page.locator(".qr-header").get_by_role("button", name="Đóng")).to_be_visible()
         expect(page.locator(".qr-footer").get_by_role("button", name="Đóng")).to_have_count(0)
         assert page.locator(".payment-qr").evaluate("(dialog) => dialog.scrollWidth <= dialog.clientWidth")
@@ -715,12 +726,19 @@ def check_payment_qr(browser):
         "Nếu bạn đã chuyển khoản, vui lòng không chuyển lại."
     )
     check_qr_download(first, 310000, "CPCTAP100101", "ED89")
-    dues = api.get(path + "/payments").json()["openDues"]
-    confirmation = api.post(path + "/payments", headers=auth, data={
-        "memberId": ids[1], "dueIds": [row["dueId"] for row in dues if row["memberId"] == ids[1]],
-        "amount": 310000, "method": "cash", "paidAt": "2026-12-24T19:30:00+07:00", "reason": "Đã nhận đủ"
+    code = "CPCTAP100101"
+    timestamp = str(int(time.time()))
+    body = json.dumps({
+        "id": 81001, "gateway": "TPBank", "accountNumber": "0012345678", "transferType": "in",
+        "transferAmount": 310000, "code": code, "content": code,
+        "transactionDate": datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d %H:%M:%S")
+    })
+    signature = hmac.new(b"fixture-hmac", (timestamp + "." + body).encode(), hashlib.sha256).hexdigest()
+    confirmation = api.post(base + "/api/webhooks/sepay/test", data=body, headers={
+        "Content-Type": "application/json", "X-SePay-Timestamp": timestamp, "X-SePay-Signature": "sha256=" + signature
     })
     assert confirmation.ok, confirmation.text()
+    expect(manage.locator("#collect")).to_have_text("310.000 ₫", timeout=10000)
     for page in pages:
         expect(page.locator(".payment-qr img")).to_have_count(0)
         expect(page.locator(".payment-qr [role=status]")).to_have_text("✓ Đã thanh toán")
@@ -758,7 +776,7 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(channel=args.channel)
     if args.qr_only:
         check_payment_qr(browser)
-        print("Test QR display, download, updates and manual settlement passed on two guest pages.")
+        print("Test QR display, download, updates and automatic settlement passed on two guest pages.")
         if args.decode_qr:
             print("ZXing decoded all three downloaded VietQR payloads.")
     else:

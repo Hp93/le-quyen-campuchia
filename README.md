@@ -160,6 +160,12 @@ python tests/browser_check.py --qr-only
 
 Install Pillow and zxing-cpp in the browser test environment and add `--decode-qr` to decode the downloaded image independently of Campuchia.
 
+### Test automatic payment confirmation and recovery
+
+With the Test account verified, publish a bill and open a friend's QR to create its request. Use SePay Test mode to simulate one incoming transfer for the exact amount and message. To exercise recovery, stop Campuchia and its local Test listener after issuing the QR, simulate the transfer and restart Campuchia against the same database. The startup scan should confirm the payment with the original bank time. Check **Lịch sử hoạt động** on the event and **Đối soát giao dịch** under **Tài khoản**.
+
+The server checks again every 15 minutes and saves each run in SQLite. Set `SePay:ReconciliationLookbackHours` in configuration to change the hard cutoff from 24 hours. Older transfers can be verified and recorded manually by the host. Use **Hoàn tất sự kiện** to stop collection and **Mở lại sự kiện** to resume it with fresh QR requests. See the [E08 verification plan](document/E08/acceptance.md#verification-and-evidence).
+
 ### Configure a deployed receiving endpoint
 
 Set `SePay__PublicOrigin` to the app's public HTTPS origin. If a reverse proxy terminates TLS, set `SePay__TrustedProxy` to its IP address and configure the proxy to set `X-Forwarded-Proto`. Use the resulting settings URL for a dedicated diagnostic webhook.

@@ -39,7 +39,7 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 ## E04 · Record payments manually
 
-**Deliver** owner-only confirmation of a friend's full amount due on any saved event, including a private draft. Record cash or a verified bank transfer, payment time and an optional bank reference. Keep a private history with a required reason for each confirmation and reversal. Apply each submission once and refresh host totals and open friend pages. Keep drafts private and labelled **Bản nháp**. A published event shows **Đã hoàn tất** only when no payment, refund or review remains.
+**Deliver** owner-only confirmation of a friend's full amount due on any saved event, including a private draft. Record cash or a verified bank transfer, payment time and an optional bank reference. Keep a private history with a required reason for each confirmation and reversal. Apply each submission once and refresh host totals and open friend pages. Keep drafts private and labelled **Bản nháp**. E08 introduces owner-controlled completion independently of payment progress.
 
 **Test** on the published example. Reject an empty reason. Confirm Lan’s 310,000 twice with the same submission. Record one receipt, show **✓ Đã thanh toán** and leave 460,000 to collect. Settle everyone, then reverse Lan’s receipt. Only Lan reopens. Guests never see the reason or bank evidence. Repeat with sharing off and on a draft without enabling public access. [Solution](document/E04/solution.md) · [Acceptance criteria](document/E04/acceptance.md)
 
@@ -71,13 +71,15 @@ Build one epic at a time. Each row describes a usable result and a test that can
 
 ## E08 · Confirm incoming transfers automatically
 
-**Deliver** signed SePay webhook processing, durable receipts, duplicate protection and recovery by replay. Validate destination, direction, full request reference and exact amount. Hold exceptions for review. Refresh payment views on focus, every five seconds and on demand. Remove paid QRs from all views.
+**Deliver** host-controlled completion and reopening. For running events only, settle the exact total of unpaid dues once per issued request through a signed SePay webhook or automatic reconciliation at startup and every 15 minutes. Limit each scan to a configurable lookback of 24 hours by default. Save every run. Ignore settled requests and leave overpayments to the host and payer. Remove paid QRs and refresh visible payment views on focus, every five seconds and on demand.
 
-**Test** with signed sample deliveries and a saved request. Replay one payment concurrently and with browsers closed. Accept it once. Reject invalid signatures and unrelated transfers. A late callback after manual confirmation cannot double-credit. Race an edit against payment and verify the final balance and receipt history agree.
+**Test** the 24-hour boundary and saved run history. Complete an unpaid event and verify that payments stop. Reopen it with fresh QR versions. Use signed deliveries and simulated API responses. Pay while the server is offline, restart with all browsers closed and verify automatic recovery without manual replay. Deliver the same payment concurrently through both sources and accept it once. Reject invalid signatures and unrelated transfers. A late callback after manual confirmation cannot double-credit. Race an edit against payment and verify the final balance and receipt history agree.
 
-## E09 · Resolve incorrect or duplicate transfers
+[Solution design](E08/solution.md) · [Acceptance criteria](E08/acceptance.md)
 
-**Deliver** a private review queue for wrong amounts, retired codes, duplicates and ambiguous receipts. Show **Đang kiểm tra** in purple and suspend the affected QR. Resolve outside the app, then record full settlement or return of the incorrect transfer with a private audit trail. Never combine partial transfers or guess an unidentified payer.
+## E09 · Resolve underpayments and retired requests
+
+**Deliver** a private review queue for identified underpayments and eligible retired codes on running events. Exclude overpayments and transfers against cleared dues. Show **Đang kiểm tra** in purple and suspend the affected QR. Resolve outside the app, then record full settlement or return of the incorrect transfer with a private audit trail. Never combine partial transfers or guess an unidentified payer.
 
 **Test** with saved review cases. Against 310,000, receiving 200,000 then 110,000 never auto-settles. Test both outcomes independently. Full settlement credits 310,000 once. Returning the incorrect funds creates a fresh request for the full outstanding amount. An old QR cannot settle it.
 
@@ -100,5 +102,5 @@ Numbers refer to section 8 of the spec. Repeated numbers identify checks that sp
 | E05 | 11–13, 17, 19, 27 |
 | E06 | 30–32 |
 | E07 | 06–07, 11–12, 15 (QR removal), 18, 20, 28, 30, 32–33 |
-| E08 | 08, 15–17, 34 |
-| E09 | 09–10, 14, 24–25, 34 |
+| E08 | 08, 10 (external overpayment handling), 15–17, 19 and 27 (owner completion), 34 (ignore after settlement) |
+| E09 | 09, 14, 24–25 |
