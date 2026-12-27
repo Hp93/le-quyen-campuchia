@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <EmbeddedResource Include="Schema.sql" />
+    <EmbeddedResource Include="TestQrLabel.bin" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="App_Data\" />

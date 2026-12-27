@@ -53,6 +53,8 @@ public partial class PrivateEventTests
 
         Assert.Equal(HttpStatusCode.NotFound, privateLink.StatusCode);
 
+        await ReceivingTests.VerifyTestRecipient(owner, guest);
+
         using var published = await owner.PostAsJsonAsync($"{Events}/{draft.Id}/sharing", new SharingChange("draft", "on"));
 
         published.EnsureSuccessStatusCode();

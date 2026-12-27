@@ -263,7 +263,7 @@ public sealed class ReceivingTests
 
         using var http = new HttpClient(provider);
 
-        var logger = new LookupLogger();
+        var logger = new CaptureLogger<SePay>();
 
         using var activity = new System.Diagnostics.Activity("lookup-test").Start();
 
@@ -284,6 +284,42 @@ public sealed class ReceivingTests
         Assert.DoesNotContain("private-response-marker", entries);
 
         Assert.DoesNotContain(Number, entries);
+    }
+
+    [Fact]
+    public async Task LogsSafeReasonsForRejectedWebhookAuthentication()
+    {
+        var logger = new CaptureLogger<Receiving>();
+
+        await using var host = new TestHost { ReceivingLogger = logger };
+
+        await host.InitializeAsync();
+
+        using var owner = await Owner(host);
+
+        using var guest = host.CreateClient();
+
+        await Configure(owner, Number, Holder, "fixture-bearer", Secret);
+
+        using var unsigned = await guest.PostAsJsonAsync(Webhook, new { content = "private-memo-marker" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, unsigned.StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await Deliver(guest, "private-memo-marker", "wrong-signing-key"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            await Deliver(guest, "private-memo-marker", Secret, time: DateTimeOffset.UtcNow.AddMinutes(-6)));
+
+        var entries = string.Join("\n", logger.Entries);
+
+        Assert.Contains("signing_headers_missing_or_duplicate", entries);
+
+        Assert.Contains("signature_mismatch", entries);
+
+        Assert.Contains("timestamp_outside_window", entries);
+
+        foreach (var value in new[] { Number, Secret, "wrong-signing-key", "private-memo-marker", Webhook })
+            Assert.DoesNotContain(value, entries);
     }
 
 
@@ -307,6 +343,28 @@ public sealed class ReceivingTests
         client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", (string)session!["token"]!);
 
         return client;
+    }
+
+    internal static async Task VerifyTestRecipient(HttpClient owner, HttpClient guest)
+    {
+        var settings = await Settings(owner);
+
+        if ((bool)settings["verified"]!)
+            return;
+
+        var revision = (long)settings["revision"]!;
+
+        if (revision == 0)
+            revision = await Configure(owner, Number, Holder, "fixture-bearer", Secret);
+
+        await Post(owner, "/checks/recipient", Input(revision));
+
+        var pending = await Post(owner, "/checks/sepay", Input(revision));
+
+        Assert.Equal(HttpStatusCode.OK, await Deliver(guest, (string)pending["webhook"]!["code"]!, Secret,
+            transactionId: Random.Shared.NextInt64(1_000_000, 100_000_000)));
+
+        Assert.True((bool)(await Settings(owner))["verified"]!);
     }
 
     internal static async Task<long> Configure(HttpClient owner, string number, string holder, string token, string secret)
@@ -335,12 +393,12 @@ public sealed class ReceivingTests
     internal static string? State(JsonObject settings, string check) => (string?)settings[check]!["state"];
 
 
-    private static async Task<HttpStatusCode> Deliver(HttpClient guest, string code, string secret, int amount = 1000,
-        DateTimeOffset? time = null, string? extractedCode = null)
+    internal static async Task<HttpStatusCode> Deliver(HttpClient guest, string code, string secret, int amount = 1000,
+        DateTimeOffset? time = null, string? extractedCode = null, long transactionId = 12345)
     {
         var body = System.Text.Json.JsonSerializer.Serialize(new
         {
-            id = 12345, gateway = "TPBank", accountNumber = Number, transferType = "in",
+            id = transactionId, gateway = "TPBank", accountNumber = Number, transferType = "in",
             transferAmount = amount, code = extractedCode, content = code
         });
 
@@ -359,7 +417,7 @@ public sealed class ReceivingTests
         return response.StatusCode;
     }
 
-    private sealed class BankHandler : HttpMessageHandler
+    internal sealed class BankHandler : HttpMessageHandler
     {
         internal bool RejectToken { get; set; }
 
@@ -406,7 +464,7 @@ public sealed class ReceivingTests
     }
 
 
-    private sealed class LookupLogger : ILogger<SePay>
+    private sealed class CaptureLogger<T> : ILogger<T>
     {
         public List<string> Entries { get; } = [];
 

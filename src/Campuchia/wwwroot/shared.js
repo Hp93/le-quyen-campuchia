@@ -1,6 +1,8 @@
 import { byId } from "./breakdown.js";
 import { renderFriend } from "./friend-view.js";
 
+import { paymentQr } from "./payment-qr.js";
+
 const path = "/api/shared/" + location.pathname.split("/")[2];
 const bill = byId("shared-bill");
 const notice = byId("shared-notice");
@@ -9,6 +11,9 @@ let stream;
 let pending = false;
 let loading = false;
 let last;
+const qr = paymentQr((_, view) => {
+  if (!view || JSON.stringify(view) !== last) refresh();
+});
 
 function message(text, canRetry) {
   last = undefined;
@@ -39,7 +44,7 @@ async function refresh() {
       if (!navigator.onLine) throw new Error();
       if (json !== last) {
         const view = JSON.parse(json);
-        renderFriend(bill, view);
+        renderFriend(bill, view, "h1", (member, trigger) => qr.open(path, member, trigger));
         document.title = view.title + " · Campuchia";
         last = json;
       }
@@ -48,8 +53,10 @@ async function refresh() {
       retry.hidden = true;
       if (!stream || stream.readyState === EventSource.CLOSED) {
         stream = new EventSource(path + "/updates");
-        stream.onmessage = refresh;
-        stream.onerror = refresh;
+        stream.onmessage = stream.onerror = () => {
+          refresh();
+          qr.refresh();
+        };
       }
     }
   } catch {

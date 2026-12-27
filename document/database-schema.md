@@ -244,4 +244,18 @@ Index each journal by `(ActionId, JournalId)` and by its source key followed by 
 
 ## Reconciliation
 
-For every member and expense, compare signed open dues with current shares less effective signed allocations after each financial change. Every original payment and refund links to at least one due. The signed sum of its linked lines equals the entry amount even after reversal. [Delivery plan](EPICS.md)
+For every member and expense, compare signed open dues with current shares less effective signed allocations after each financial change. Every original payment and refund links to at least one due. The signed sum of its linked lines equals the entry amount even after reversal.
+
+## PaymentRequests
+
+Each row records one issued Test VietQR for a friend. The request stores the amount, destination and transfer reference as they were when issued. [E07 design](E07/solution.md#request-identity-and-storage)
+
+| Fields | Meaning |
+| --- | --- |
+| `RequestId`, `EventId`, `MemberId` | Internal request ID and composite foreign key to the event member. |
+| `Version`, `Reference` | Unique version 1–1,295 per event and member. The 12-character reference is globally unique. Retained rows reserve previous versions. |
+| `Amount` | Positive whole VND as INTEGER, up to 9,999,999,999,999. |
+| `Environment`, `DestinationVersion`, `Bank`, `AccountNumber`, `Beneficiary` | Test mode, receiving destination version, TPBank and the issued recipient snapshot. Account numbers preserve leading zeros. |
+| `IssuedAt`, `ClosedAt`, `CloseReason` | UTC issuance time and optional closure time and reason. A partial unique index permits one open row per member. Sharing and verification can temporarily hide an open row. |
+
+[Delivery plan](EPICS.md)

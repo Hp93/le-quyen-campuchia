@@ -1,5 +1,9 @@
 """Run against the isolated HTTPS fixture started by Campuchia.IntegrationTests --serve-drafts."""
 import argparse
+import hashlib
+import hmac
+import json
+import time
 import unicodedata
 import uuid
 
@@ -7,6 +11,8 @@ from playwright.sync_api import expect, sync_playwright
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--channel", default="msedge")
+parser.add_argument("--qr-only", action="store_true")
+parser.add_argument("--decode-qr", action="store_true", help="Decode downloaded PNGs with Pillow and zxing-cpp")
 args = parser.parse_args()
 base = "https://127.0.0.1:50679"
 events = base + "/api/host/events"
@@ -406,6 +412,14 @@ def check_sharing(browser):
     manage.locator("#share-event").click()
     expect(manage.locator("#sharing-disclosure")).to_contain_text("đoán được mã sự kiện")
     assert left.goto(shared).status == 404
+    expect(copy).to_be_disabled()
+    switch.press("Space")
+    expect(manage.locator("#sharing-error")).to_contain_text("Xác minh tài khoản nhận tiền thử nghiệm")
+    manage.locator("#sharing-qr-setup").click()
+    expect(manage.locator("#receiving-summary")).to_be_visible()
+    manage.locator("#receiving-close").click()
+    configure_test_qr(owner.request, auth)
+    manage.locator("#share-event").click()
     switch.press("Space")
     expect(switch).to_have_attribute("aria-checked", "true")
     expect(share).to_be_visible()
@@ -611,12 +625,147 @@ def check_receiving(browser):
     context.close()
 
 
+def check_qr_download(page, amount, reference, crc):
+    with page.expect_download() as captured:
+        page.get_by_role("button", name="Lưu ảnh").click()
+    assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
+    if args.decode_qr:
+        from PIL import Image
+        import zxingcpp
+        with Image.open(captured.value.path()) as png:
+            decoded = zxingcpp.read_barcode(png)
+            assert decoded and decoded.text == (
+                "00020101021238540010A00000072701240006970423011000123456780208QRIBFTTA"
+                f"53037045406{amount}5802VN62160812{reference}6304{crc}"
+            )
+
+
+def configure_test_qr(api, auth):
+    settings = base + "/api/host/receiving"
+    state = api.post(settings + "/recipient", headers=auth, data={
+        "revision": 0, "environment": "test", "accountNumber": "0012345678", "beneficiary": "NGUYỄN VĂN AN"
+    }).json()
+    state = api.post(settings + "/sepay", headers=auth, data={
+        "revision": state["revision"], "environment": "test",
+        "apiToken": "fixture-bearer", "webhookSecret": "fixture-hmac"
+    }).json()
+    check = {"revision": state["revision"], "environment": "test"}
+    assert api.post(settings + "/checks/recipient", headers=auth, data=check).ok
+    pending = api.post(settings + "/checks/sepay", headers=auth, data=check).json()
+    body = json.dumps({"id": 12345, "gateway": "TPBank", "accountNumber": "0012345678", "transferType": "in",
+                       "transferAmount": 1000, "content": pending["webhook"]["code"]})
+    timestamp = str(int(time.time()))
+    signature = hmac.new(b"fixture-hmac", (timestamp + "." + body).encode(), hashlib.sha256).hexdigest()
+    assert api.post(base + "/api/webhooks/sepay/test", data=body, headers={
+        "Content-Type": "application/json", "X-SePay-Timestamp": timestamp, "X-SePay-Signature": "sha256=" + signature
+    }).ok
+    assert api.get(settings).json()["verified"]
+
+
+def check_payment_qr(browser):
+    owner = browser.new_context(ignore_https_errors=True)
+    auth = login(owner, "fixture-a")
+    api = owner.request
+    configure_test_qr(api, auth)
+
+    draft = api.post(events, headers=auth, data={
+        "createKey": str(uuid.uuid4()), "code": "TAP1", "title": "Chuyến đi", "date": "2026-12-24"
+    }).json()
+    path = events + "/" + str(draft["id"])
+    for name in ("Lan", "Minh"):
+        draft = api.post(path + "/changes", headers=auth, data={
+            "revision": draft["revision"], "kind": "addMember", "name": name
+        }).json()
+    ids = [member["id"] for member in draft["bill"]["members"]]
+    draft = api.post(path + "/changes", headers=auth, data={
+        "revision": draft["revision"], "kind": "addExpense", "label": "Bữa trưa", "amount": 930000, "participantIds": ids
+    }).json()
+    assert api.post(path + "/sharing", headers=auth, data={"from": "draft", "to": "on"}).ok
+
+    manage = owner.new_page()
+    assert manage.goto(base + "/events/" + str(draft["id"])).ok
+    manage.locator("#open-preview").click()
+    manage.get_by_role("button", name="Xem mã QR · Minh · 002").click()
+    expect(manage.locator(".payment-qr")).to_contain_text("CPCTAP100201")
+    manage.keyboard.press("Escape")
+    expect(manage.locator(".payment-qr")).to_be_hidden()
+    expect(manage.get_by_role("button", name="Xem mã QR · Minh · 002")).to_be_focused()
+    manage.keyboard.press("Escape")
+
+    contexts = [browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 740}) for _ in range(2)]
+    pages = [context.new_page() for context in contexts]
+    for page in pages:
+        assert page.goto(base + "/s/TAP1").ok
+        page.get_by_role("button", name="Xem mã QR · Lan · 001").click()
+        expect(page.locator(".payment-qr img")).to_be_visible()
+        expect(page.locator(".payment-qr h2")).to_have_text("Thanh toán cho Lan")
+        expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100101")
+        expect(page.locator(".payment-qr [role=status]")).to_have_text(
+            "Đang chờ ngân hàng xác nhận. Giữ nguyên số tiền và nội dung chuyển khoản."
+        )
+        expect(page.locator(".qr-header").get_by_role("button", name="Đóng")).to_be_visible()
+        expect(page.locator(".qr-footer").get_by_role("button", name="Đóng")).to_have_count(0)
+        assert page.locator(".payment-qr").evaluate("(dialog) => dialog.scrollWidth <= dialog.clientWidth")
+    first = pages[0]
+    first.get_by_role("button", name="Kiểm tra trạng thái").click()
+    expect(first.locator(".payment-qr [role=status]")).to_have_text(
+        "Chưa nhận được xác nhận. Nếu bạn đã chuyển khoản, vui lòng không chuyển lại. Hãy liên hệ người tạo nhóm."
+    )
+    expect(first.locator(".payment-qr [role=status] strong")).to_have_text(
+        "Nếu bạn đã chuyển khoản, vui lòng không chuyển lại."
+    )
+    check_qr_download(first, 310000, "CPCTAP100101", "ED89")
+    dues = api.get(path + "/payments").json()["openDues"]
+    confirmation = api.post(path + "/payments", headers=auth, data={
+        "memberId": ids[1], "dueIds": [row["dueId"] for row in dues if row["memberId"] == ids[1]],
+        "amount": 310000, "method": "cash", "paidAt": "2026-12-24T19:30:00+07:00", "reason": "Đã nhận đủ"
+    })
+    assert confirmation.ok, confirmation.text()
+    for page in pages:
+        expect(page.locator(".payment-qr img")).to_have_count(0)
+        expect(page.locator(".payment-qr [role=status]")).to_have_text("✓ Đã thanh toán")
+        expect(page.get_by_role("button", name="Xem mã QR · Lan · 001")).to_have_count(0)
+        page.get_by_role("button", name="Đóng", exact=True).click()
+        page.get_by_role("button", name="Xem mã QR · Minh · 002").click()
+        expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100201")
+    check_qr_download(first, 310000, "CPCTAP100201", "350B")
+    current = api.get(path).json()
+    change = {"revision": current["revision"], "kind": "addExpense", "label": "Nước", "amount": 20000,
+              "participantIds": [ids[2]]}
+    preview = api.post(path + "/changes/preview", headers=auth, data=change).json()
+    assert api.post(path + "/changes", headers={**auth, "X-Correction-Preview": preview["previewToken"]}, data=change).ok
+    for page in pages:
+        expect(page.locator(".payment-qr img")).to_have_count(0)
+        expect(page.locator(".payment-qr [role=status]")).to_contain_text("330.000")
+        page.get_by_role("button", name="Xem mã QR mới").click()
+        expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100202")
+    check_qr_download(first, 330000, "CPCTAP100202", "15B3")
+    contexts[0].set_offline(True)
+    expect(first.locator(".payment-qr img")).to_have_count(0)
+    expect(first.get_by_role("button", name="Lưu ảnh")).to_have_count(0)
+    contexts[0].set_offline(False)
+    expect(first.locator(".payment-qr")).to_contain_text("CPCTAP100202")
+    assert api.post(path + "/sharing", headers=auth, data={"from": "on", "to": "off"}).ok
+    for page in pages:
+        expect(page.locator(".payment-qr img")).to_have_count(0)
+        expect(page.locator(".payment-qr [role=status]")).to_have_text("Không tìm thấy sự kiện")
+    for context in contexts:
+        context.close()
+    owner.close()
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel=args.channel)
-    check_access(browser)
-    context = browser.new_context(viewport={"width": 360, "height": 740}, ignore_https_errors=True)
-    run(context.new_page())
-    check_sharing(browser)
-    check_receiving(browser)
+    if args.qr_only:
+        check_payment_qr(browser)
+        print("Test QR display, download, updates and manual settlement passed on two guest pages.")
+        if args.decode_qr:
+            print("ZXing decoded all three downloaded VietQR payloads.")
+    else:
+        check_access(browser)
+        context = browser.new_context(viewport={"width": 360, "height": 740}, ignore_https_errors=True)
+        run(context.new_page())
+        check_sharing(browser)
+        check_receiving(browser)
+        print("Private events, editor checks, manual payments, live sharing and receiving settings passed.")
     browser.close()
-print("Private events, editor checks, manual payments, live sharing and receiving settings passed.")

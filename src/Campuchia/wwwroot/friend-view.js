@@ -101,7 +101,7 @@ function refundButton(owner, member) {
   return button;
 }
 
-function memberRow(member, hostDetail, owner, previous, members) {
+function memberRow(member, hostDetail, owner, previous, members, openQr) {
   const refunds = hostDetail.refundRecipients;
   const status = member.isHost && refunds.length ? "host_refund" : member.status;
   const amount = status === "host_refund" ? refunds.reduce((sum, row) => sum + row.amountVnd, 0)
@@ -126,6 +126,14 @@ function memberRow(member, hostDetail, owner, previous, members) {
   summary.append(avatar, label, element("b", money(amount), "amount"), icon("down"));
   details.append(summary);
   row.append(details);
+  if (openQr && member.qrKey) {
+    const qr = element("button", "Xem mã QR", "primary friend-qr icon-label");
+    qr.type = "button";
+    qr.setAttribute("aria-label", qr.textContent + " · " + member.name + " · " + member.code);
+    qr.prepend(icon("qr"));
+    qr.onclick = () => openQr(member, qr);
+    row.append(qr);
+  }
   const editable = owner?.members.get(member.code);
   if (editable && !member.isHost) {
     const edit = element("button", undefined, "quiet edit-member");
@@ -157,11 +165,11 @@ function memberRow(member, hostDetail, owner, previous, members) {
   return row;
 }
 
-export function memberRows(container, view, owner) {
+export function memberRows(container, view, owner, openQr) {
   const expanded = new Map([...container.querySelectorAll("details[data-member][open]")].map(row => [
     row.dataset.member, { open: true, showParticipants: !!row.querySelector(".breakdown-participants[open]") }
   ]));
-  return view.members.map(member => memberRow(member, view.hostDetail, owner, expanded.get(member.code), view.members));
+  return view.members.map(member => memberRow(member, view.hostDetail, owner, expanded.get(member.code), view.members, openQr));
 }
 
 function metadata(value, symbol) {
@@ -170,9 +178,11 @@ function metadata(value, symbol) {
   return row;
 }
 
-export function renderFriend(container, view, heading = "h1") {
+export function renderFriend(container, view, heading = "h1", openQr) {
   const active = document.activeElement;
-  const focused = container.contains(active) ? active.closest("details[data-member]")?.dataset.member : undefined;
+  const focused = container.contains(active)
+    ? active.closest(".friend-row")?.querySelector("details[data-member]")?.dataset.member
+    : undefined;
   const participantSummary = !!active.closest(".breakdown-participants");
   const card = element("article", undefined, "friend-card");
   const header = element("div", undefined, "friend-heading");
@@ -190,7 +200,7 @@ export function renderFriend(container, view, heading = "h1") {
   const count = element("h2", undefined, "friend-count icon-label");
   count.append(icon(view.status === "complete" ? "done" : "users"),
     document.createTextNode(view.friendsToPay + " người cần thanh toán" + pending));
-  list.append(count, ...memberRows(container, view));
+  list.append(count, ...memberRows(container, view, undefined, openQr));
   card.append(header, list);
   const time = element("time", undefined, "hint icon-label");
   time.append(icon("clock"), document.createTextNode(displayUpdateTime(view.updatedAt)));
@@ -198,6 +208,7 @@ export function renderFriend(container, view, heading = "h1") {
   container.replaceChildren(card, time);
   if (focused) {
     const row = container.querySelector('[data-member="' + focused + '"]');
-    row?.querySelector(participantSummary ? ".breakdown-participants summary" : "summary")?.focus({ preventScroll: true });
+    const target = active.matches(".friend-qr") ? row?.closest(".friend-row")?.querySelector(".friend-qr") : null;
+    (target ?? row?.querySelector(participantSummary ? ".breakdown-participants summary" : "summary"))?.focus({ preventScroll: true });
   }
 }

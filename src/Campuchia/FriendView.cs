@@ -40,6 +40,9 @@ public sealed record FriendLine(string Label, long AmountVnd, string[] SelectedN
 public sealed record FriendMember(string Code, string Name, bool IsHost, long ShareVnd, long? NetRepaidVnd,
     long DueVnd, long RefundDueVnd, string Status, FriendLine[] Lines)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? QrKey { get; init; }
+
     [JsonIgnore]
     public bool NeedsSettlementTracking { get; init; }
 }

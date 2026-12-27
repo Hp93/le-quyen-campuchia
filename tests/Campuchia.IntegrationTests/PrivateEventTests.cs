@@ -382,6 +382,8 @@ public partial class PrivateEventTests(TestHost host) : IClassFixture<TestHost>
 
         var draft = await Create(owner, NewEvent("LIVE"));
 
+        await ReceivingTests.VerifyTestRecipient(owner, guest);
+
         var sharing = $"{Events}/{draft.Id}/sharing";
 
         var publish = new SharingChange("draft", "on");

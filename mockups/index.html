@@ -905,7 +905,7 @@ function qr(id){
  if(offline||!navigator.onLine)return show('Không có kết nối',note('Vui lòng kết nối lại để kiểm tra số tiền mới nhất trước khi mở mã QR.','warn'),btn('retry','Thử lại','history','primary',id));
  if(!p?.due||p.review||!db.connected||!o.codes[id])return changed(id);
  const code=o.codes[id];
- show('Thanh toán cho phần của '+esc(p.name),'<div class="center"><h2 class="big purple">'+money(p.due)+'</h2><p class="small">Mã minh họa · Không chuyển tiền thật</p></div>'+qrArt(config().number+code+p.due)+
+ show('Thanh toán cho '+esc(p.name),'<div class="center"><h2 class="big purple">'+money(p.due)+'</h2><p class="small">Mã minh họa · Không chuyển tiền thật</p></div>'+qrArt(config().number+code+p.due)+
  '<div class="breakdown" style="margin:0">'+row('Ngân hàng','TPBank')+row('Người nhận',esc(config().holder))+row('Số tài khoản',esc(config().number))+row('Nội dung',code)+row('Số tiền',money(p.due),'sum')+'</div><p class="small" id="waiting" role="status">Đang chờ ngân hàng xác nhận. Giữ nguyên số tiền và nội dung chuyển khoản.</p>'+
  (!external?'<button class="textlink" '+act('bankDemo',id)+'>'+I('lab')+'Mô phỏng SePay</button>':''),
  btn('download','Lưu ảnh','save')+btn('check','Kiểm tra trạng thái','history','primary',id));

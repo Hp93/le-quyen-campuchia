@@ -39,22 +39,28 @@ public static class ReceivingWebhook
         }
     }
 
-    public static bool Authentic(IHeaderDictionary headers, byte[] body, string secret, long now)
+    internal static string? AuthenticationFailure(IHeaderDictionary headers, byte[] body, string secret, long now)
     {
         var stamps = headers["X-SePay-Timestamp"];
 
         var signatures = headers["X-SePay-Signature"];
 
-        if (stamps.Count != 1 || signatures.Count != 1 ||
-            !long.TryParse(stamps[0], NumberStyles.None, CultureInfo.InvariantCulture, out var timestamp) ||
-            timestamp < now - 300 || timestamp > now + 300 ||
-            signatures[0] is not { Length: 71 } signature || !signature.StartsWith("sha256=", StringComparison.Ordinal))
-            return false;
+        if (stamps.Count != 1 || signatures.Count != 1)
+            return "signing_headers_missing_or_duplicate";
+
+        if (!long.TryParse(stamps[0], NumberStyles.None, CultureInfo.InvariantCulture, out var timestamp))
+            return "timestamp_invalid";
+
+        if (timestamp < now - 300 || timestamp > now + 300)
+            return "timestamp_outside_window";
+
+        if (signatures[0] is not { Length: 71 } signature || !signature.StartsWith("sha256=", StringComparison.Ordinal))
+            return "signature_invalid";
 
         var digest = new byte[32];
 
         if (Convert.FromHexString(signature.AsSpan(7), digest, out _, out _) != System.Buffers.OperationStatus.Done)
-            return false;
+            return "signature_invalid";
 
         using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(secret));
 
@@ -62,7 +68,7 @@ public static class ReceivingWebhook
 
         hmac.AppendData(body);
 
-        return CryptographicOperations.FixedTimeEquals(digest, hmac.GetHashAndReset());
+        return CryptographicOperations.FixedTimeEquals(digest, hmac.GetHashAndReset()) ? null : "signature_mismatch";
     }
 
     public static Notification Parse(byte[] body)

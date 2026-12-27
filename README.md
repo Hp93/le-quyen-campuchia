@@ -98,6 +98,14 @@ sepay webhook listen --webhook <webhook-xid> --forward https://localhost:56241/a
 
 Wait for the [listener](https://developer.sepay.vn/en/agents/cli/webhook-listen) to report the HTTPS target. A bare `localhost:56241` defaults to HTTP, but 56241 serves HTTPS. Keep one listener running. Stop it with **Ctrl+C** when done. The forwarding address belongs in the CLI only.
 
+If forwarding returns HTTP 401, check the Campuchia console for `SePay webhook returned HTTP 401` and its reason code. For `callback_target_unconfigured`, use the **Campuchia** development launch profile and check that any callback origin override is valid. For `signing_headers_missing_or_duplicate`, check that the sandbox webhook uses **HMAC-SHA256**. For `signature_mismatch`, compare the saved Test webhook signing secret with the exact sandbox webhook selected by `--webhook`. For `timestamp_outside_window`, check the local clock and send a fresh simulation.
+
+### Find the application logs
+
+Campuchia keeps console output and writes one JSON object per line in `App_Data/logs/campuchia-YYYY-MM-DD.jsonl` under the app directory. If you set `DataDirectory`, look in its `logs` subdirectory. Files use UTC dates and appear when the first matching event is logged.
+
+Set `Logging:File:MinimumLevel` in `appsettings.json` to control the file threshold. It defaults to `Warning`, which includes warnings, errors and critical events. Use `None` to disable the file. Console filtering is independent. ASP.NET Core diagnostics in the file also have a minimum of `Warning`.
+
 **Terminal 3** · In Campuchia run **Kiểm tra tài khoản**, then **Kiểm tra SePay**. While delivery is pending, substitute the sandbox bank account xid and the current 12-character code from **Sao chép mã thử**.
 
 ```powershell
@@ -135,6 +143,22 @@ try {
 ```
 
 The test starts a fresh HTTPS host and CLI listener, simulates one transfer and asserts that the current attempt is verified without creating an event or payment. The initial CLI sign-in and reauthorization if access is revoked require a person. Verify direct HTTPS delivery separately after deployment. [Sandbox test acceptance criteria](document/E06/acceptance.md#automated-sandbox-test) · [SePay CLI authentication](https://developer.sepay.vn/en/agents/cli/xac-thuc)
+
+### Open individual Test VietQRs
+
+Configure a dedicated mock TPBank recipient in SePay Test mode. Complete the recipient, API and signed delivery checks before sharing an event with an outstanding payment. The public page opens with **Xem mã QR** beside every payable balance. If verification lapses, the same link becomes available again once every payable balance has a valid request. The download carries the Test warning. [E07 sandbox walkthrough](document/E07/acceptance.md#verification-plan-and-scope)
+
+For the offline two-viewer browser check, start the fixture in one terminal and run the Python check in another.
+
+```powershell
+dotnet run --project tests/Campuchia.IntegrationTests -c Release -- --serve-qr
+```
+
+```powershell
+python tests/browser_check.py --qr-only
+```
+
+Install Pillow and zxing-cpp in the browser test environment and add `--decode-qr` to decode the downloaded image independently of Campuchia.
 
 ### Configure a deployed receiving endpoint
 

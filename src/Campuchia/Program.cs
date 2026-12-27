@@ -30,8 +30,20 @@ public static class CampuchiaApp
 
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
-        builder.Services.AddSingleton(new Database(builder.Configuration["DataDirectory"]
-            ?? Path.Combine(builder.Environment.ContentRootPath, "App_Data")));
+        var dataDirectory = builder.Configuration["DataDirectory"] ?? Path.Combine(builder.Environment.ContentRootPath, "App_Data");
+
+        builder.Logging.AddFilter<JsonFileLoggerProvider>(null, LogLevel.Trace);
+
+        builder.Logging.AddFilter<JsonFileLoggerProvider>("Microsoft.AspNetCore", LogLevel.Warning);
+
+        builder.Services.Configure<JsonFileLogOptions>(builder.Configuration.GetSection("Logging:File"));
+
+        builder.Services.AddSingleton<ILoggerProvider>(services => new JsonFileLoggerProvider(
+            Path.Combine(dataDirectory, "logs"),
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<JsonFileLogOptions>>(),
+            services.GetRequiredService<TimeProvider>()));
+
+        builder.Services.AddSingleton(new Database(dataDirectory));
 
         builder.Services.TryAddSingleton<GoogleLogin>();
 
@@ -50,6 +62,8 @@ public static class CampuchiaApp
         builder.Services.AddSingleton<ReceivingKeys>();
 
         builder.Services.AddScoped<Receiving>();
+
+        builder.Services.AddSingleton<ReceivingReadiness>();
 
         builder.Services.ConfigureHttpClientDefaults(client =>
         {
@@ -99,7 +113,7 @@ public static class CampuchiaApp
 
         app.MapPost("/auth/google", (HttpContext context, HostAccess access) => access.SignIn(context));
 
-        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js", "payments.js", "receiving.js" })
+        foreach (var asset in new[] { "editor.css", "editor.js", "breakdown.js", "friend-view.js", "shared.js", "icons.js", "payments.js", "receiving.js", "payment-qr.js" })
             app.MapGet("/" + asset, () => Results.File(Path.Combine(app.Environment.WebRootPath, asset),
                 asset.EndsWith(".css") ? "text/css" : "text/javascript"));
 
@@ -123,6 +137,17 @@ public static class CampuchiaApp
 
         shared.MapGet("/updates", (HttpContext context, string code, Events store, ShareUpdates updates) =>
             updates.Stream(context, store, code));
+
+        var qr = shared.MapGroup("/members/{memberCode}/qr");
+
+        qr.MapPost("/open", (HttpContext context, string code, string memberCode, Events store) =>
+            store.PaymentQr(context, code, memberCode, "open"));
+
+        qr.MapGet("/status", (HttpContext context, string code, string memberCode, Events store) =>
+            store.PaymentQr(context, code, memberCode, "status"));
+
+        qr.MapGet("/image", (HttpContext context, string code, string memberCode, Events store) =>
+            store.PaymentQr(context, code, memberCode, "image"));
 
         var host = app.MapGroup("").RequireAuthorization();
 

@@ -1,3 +1,4 @@
+import { paymentQr } from "./payment-qr.js";
 import { byId, element, money, moneyLine, renderExpenses } from "./breakdown.js";
 import { displayDate, displayUpdateTime, memberRows, renderEventStatus, renderFriend } from "./friend-view.js";
 import { icon } from "./icons.js";
@@ -17,6 +18,8 @@ const messages = {
   invalid_code: "Dùng 4 chữ cái không dấu hoặc chữ số.",
   duplicate_code: "Mã sự kiện đã được sử dụng.",
   code_locked: "Mã sự kiện đã cố định sau khi xuất bản.",
+  sharing_qr_setup: "Xác minh tài khoản nhận tiền thử nghiệm trước khi bật chia sẻ.",
+  sharing_qr_unavailable: "Kiểm tra mã QR của các thành viên cần thanh toán trước khi chia sẻ.",
   publish_requires_expense: "Thêm ít nhất một khoản chi để xuất bản.",
   invalid_sharing: "Không thể thay đổi trạng thái chia sẻ.",
   codes_exhausted: "Đã hết mã sự kiện.",
@@ -171,8 +174,12 @@ function showEvent(saved) {
   const people = element("span", undefined, "icon-label");
   people.append(icon("users"), document.createTextNode(view.activeMemberCount + " người"));
   byId("metadata").replaceChildren(date, people, element("span", "Mã " + saved.code));
+  for (const warning of saved.qrWarnings ?? []) {
+    const message = warning.code === "amount_limit" ? "Số tiền vượt giới hạn mã QR" : "Đã hết mã QR cho thành viên này";
+    byId("metadata").append(element("span", message + " · " + warning.name + " · " + warning.memberCode));
+  }
   if (saved.shareStatus !== "draft")
-    byId("metadata").append(element("span", saved.shareStatus === "on" ? "Đang chia sẻ" : "Đã tắt chia sẻ"));
+    byId("metadata").append(element("span", saved.shareStatus === "on" ? (saved.sharingBlock ? "Tạm dừng chia sẻ" : "Đang chia sẻ") : "Đã tắt chia sẻ"));
 
   const friends = view.members.filter(member => !member.isHost);
   const sum = key => friends.reduce((total, member) => total + (member[key] ?? 0), 0);
@@ -232,8 +239,49 @@ const openPayment = setupPayments({ request, eventPath, showEvent });
 setupReceiving(request);
 const sharingDialog = byId("sharing-dialog");
 const friendPreviewDialog = byId("friend-preview-dialog");
-const shareDisclosure = "Ai biết hoặc đoán được mã sự kiện đều có thể xem tên, phần chia và trạng thái của mọi thành viên, cùng mã QR khi có.";
+const shareDisclosure = "Ai biết hoặc đoán được mã sự kiện đều có thể xem tên, phần chia và trạng thái của mọi thành viên, cùng mã QR khi có. Mã QR hiển thị đầy đủ tên, số tài khoản người nhận và có thể lưu thành ảnh. Tắt chia sẻ không xóa ảnh đã lưu.";
 let savingSharing = false;
+let previewStream;
+let previewVersion = 0;
+let previewJson;
+let previewEventPath;
+const previewQr = paymentQr((path, view) => {
+  if (!friendPreviewDialog.open || previewStream?.url !== new URL(path + "/updates", location.origin).href) return;
+  if (view) updateFriendPreview(path, view);
+  else refreshFriendPreview(path);
+});
+
+function updateFriendPreview(path, view) {
+  const json = JSON.stringify(view);
+  if (json === previewJson) return;
+  previewJson = json;
+  if (!view) {
+    byId("friend-preview").replaceChildren(element("p", "Không tìm thấy sự kiện"));
+    return;
+  }
+  renderFriend(byId("friend-preview"), view, "h2", (member, trigger) => previewQr.open(path, member, trigger));
+}
+
+async function refreshFriendPreview(path) {
+  const version = ++previewVersion;
+  try {
+    let response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    if (response.status === 404 && previewEventPath && version === previewVersion)
+      response = await fetch(previewEventPath, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    const view = response.ok ? await response.json() : null;
+    if (friendPreviewDialog.open && version === previewVersion) updateFriendPreview(path, view);
+  } catch {
+    if (friendPreviewDialog.open && version === previewVersion) updateFriendPreview(path, null);
+  }
+}
+
+friendPreviewDialog.addEventListener("close", () => {
+  previewVersion++;
+  previewEventPath = undefined;
+  previewStream?.close();
+  previewStream = undefined;
+  previewQr.close();
+});
 
 async function openEvent() {
   showEvent(await request(eventPath));
@@ -243,7 +291,11 @@ function renderSharingStatus() {
   const sharing = accepted.shareStatus === "on";
   byId("share-url").value = new URL("/s/" + accepted.code, location.origin).href;
   byId("sharing-switch").setAttribute("aria-checked", String(sharing));
-  byId("sharing-state").textContent = sharing ? "Đang chia sẻ" : "Đã tắt chia sẻ";
+  const block = accepted.sharingBlock;
+  byId("sharing-state").textContent = sharing ? (block ? "Tạm dừng chia sẻ" : "Đang chia sẻ") : "Đã tắt chia sẻ";
+  byId("copy-link").disabled = !!block;
+  byId("sharing-qr-setup").hidden = block !== "sharing_qr_setup";
+  byId("sharing-qr-note").textContent = messages[block] ?? "";
   byId("sharing-note").textContent = "";
   byId("sharing-disclosure").textContent = accepted.shareStatus === "draft" ? shareDisclosure
     : sharing ? "Bạn bè sẽ không mở được liên kết khi chia sẻ đang tắt."
@@ -265,7 +317,8 @@ async function changeSharing(from, to) {
       errorText.textContent = "Trạng thái chia sẻ đã thay đổi. Vui lòng kiểm tra lại.";
     } else {
       const code = result.path.split("/").at(-1);
-      showEvent({ ...accepted, code, shareStatus: result.shareStatus });
+      showEvent({ ...accepted, code, shareStatus: result.shareStatus,
+        sharingBlock: result.shareStatus === "on" ? null : accepted.sharingBlock });
     }
   } catch (error) {
     if (error.code) errorText.textContent = error.message;
@@ -292,7 +345,18 @@ async function openSharingDialog(click) {
     trigger.disabled = false;
     if (trigger.id === "open-preview") {
       renderFriend(byId("friend-preview"), accepted.view, "h2");
+      previewJson = undefined;
+      previewEventPath = eventPath + "/preview";
       friendPreviewDialog.showModal();
+      if (accepted.shareStatus === "on") {
+        const path = "/api/shared/" + accepted.code;
+        previewStream = new EventSource(path + "/updates");
+        previewStream.onmessage = previewStream.onerror = () => {
+          refreshFriendPreview(path);
+          previewQr.refresh();
+        };
+        await refreshFriendPreview(path);
+      }
     } else {
       byId("sharing-error").textContent = "";
       renderSharingStatus();
@@ -649,6 +713,10 @@ byId("sharing-switch").onclick = () => {
   changeSharing(from, from === "on" ? "off" : "on");
 };
 sharingDialog.oncancel = event => { if (savingSharing) event.preventDefault(); };
+byId("sharing-qr-setup").onclick = () => {
+  sharingDialog.close();
+  byId("receiving-open").click();
+};
 byId("copy-link").onclick = async () => {
   try {
     await navigator.clipboard.writeText(byId("share-url").value);

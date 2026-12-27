@@ -9,6 +9,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Campuchia.IntegrationTests;
 
@@ -18,6 +19,7 @@ public sealed class TestHost : IAsyncLifetime
     private readonly X509Certificate2 certificate = CreateCertificate();
     private readonly TestSettlementReader settlements = new();
     private readonly JournalClock journalClock = new();
+    private readonly ReceivingTests.BankHandler testBank = new();
     private WebApplication app = null!;
 
     internal HttpMessageHandler? SePayHandler { get; init; }
@@ -25,6 +27,12 @@ public sealed class TestHost : IAsyncLifetime
     internal bool Sandbox { get; init; }
 
     internal TimeProvider? ReceivingClock { get; init; }
+
+    internal ILogger<Receiving>? ReceivingLogger { get; init; }
+
+    internal LogLevel? FileLogMinimumLevel { get; init; }
+
+    internal string LogDirectory => Path.Combine(directory.FullName, "logs");
 
     internal Uri Address => new UriBuilder(app.Urls.Single()) { Host = Sandbox ? "localhost" : "127.0.0.1" }.Uri;
 
@@ -37,8 +45,8 @@ public sealed class TestHost : IAsyncLifetime
 
     public static async Task Main(string[] args)
     {
-        if (args is not ["--serve-drafts"])
-            throw new ArgumentException("Use dotnet test or pass --serve-drafts for Playwright.");
+        if (args is not ["--serve-drafts"] and not ["--serve-qr"])
+            throw new ArgumentException("Use dotnet test or pass --serve-drafts or --serve-qr for Playwright.");
 
         var host = new TestHost();
 
@@ -82,6 +90,8 @@ public sealed class TestHost : IAsyncLifetime
 
         certificate.Dispose();
 
+        testBank.Dispose();
+
         directory.Delete(recursive: true);
     }
 
@@ -115,6 +125,9 @@ public sealed class TestHost : IAsyncLifetime
 
         builder.Configuration["DataDirectory"] = directory.FullName;
 
+        if (FileLogMinimumLevel is { } level)
+            builder.Configuration["Logging:File:MinimumLevel"] = level.ToString();
+
         builder.WebHost.ConfigureKestrel(server =>
             server.Listen(IPAddress.Loopback, port, endpoint =>
             {
@@ -133,8 +146,11 @@ public sealed class TestHost : IAsyncLifetime
         if (ReceivingClock is not null)
             builder.Services.AddSingleton(ReceivingClock);
 
+        if (ReceivingLogger is not null)
+            builder.Services.AddSingleton(ReceivingLogger);
+
         if (!Sandbox)
-            builder.Services.AddHttpClient<SePay>().ConfigurePrimaryHttpMessageHandler(() => new OfflineSePayHandler(SePayHandler));
+            builder.Services.AddHttpClient<SePay>().ConfigurePrimaryHttpMessageHandler(() => new OfflineSePayHandler(SePayHandler ?? testBank));
 
         app = CampuchiaApp.Build(builder);
 

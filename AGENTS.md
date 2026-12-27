@@ -14,3 +14,8 @@ Apply these rules when writing or editing C# anywhere in this repository.
 - Put exactly two blank lines between distinct groups of logic, such as between the last public method and the first private method.
 - Place public methods at the top of the class and private methods at the bottom.
 - In classes with many methods, use named `#region` and `#endregion` directives where they help group methods by business responsibility or access modifier. Preserve the public-before-private order.
+
+## UI layout
+
+- Separate modal headers, bodies, and footers with consistent padding or margins. Consider a subtle border between these regions when it helps distinguish them.
+- In general, use whitespace to separate sections within body.
