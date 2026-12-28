@@ -271,11 +271,15 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
         if (draft.ShareStatus == "draft" && draft.Bill.Expenses.Length == 0)
             throw new BillError("expenses", "publish_requires_expense");
 
-        if (change.To == "on" && SharingView(tx, draft, View(tx, draft, includeLines: false)).Block is { } block)
+        if (change.To == "on" && SharingView(tx, draft, View(tx, draft, includeLines: false), issue: true).Block is { } block)
             throw new BillError("sharing", block);
 
         if (draft.ShareStatus == change.To)
+        {
+            tx.Commit();
+
             return Results.Ok(new { shareStatus = change.To, path = "/s/" + draft.Code });
+        }
 
         tx.Execute("UPDATE Events SET ShareStatus = @p0 WHERE EventId = @p1 AND AccountId = @p2",
             change.To, id, account);
@@ -301,11 +305,14 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
         return SharingView(tx, draft, View(tx, draft, includeLines: false)).Block is null ? id : null;
     }
 
-    public FriendView? Shared(string code)
+    public FriendView? Shared(string code) => ReadShared(code, issue: false);
+
+
+    private FriendView? ReadShared(string code, bool issue)
     {
         using var connection = database.Open();
 
-        using var tx = connection.BeginTransaction(deferred: true);
+        using var tx = connection.BeginTransaction(deferred: !issue);
 
         var id = FindShared(tx, code);
 
@@ -314,13 +321,30 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         var draft = Load(tx, null, id.Value)!;
 
-        var sharing = SharingView(tx, draft, View(tx, draft));
+        var sharing = SharingView(tx, draft, View(tx, draft), issue);
 
         if (sharing.Block is not null)
             return null;
 
-        if (!sharing.View.Members.Any(member => member.Status == "paid"))
-            return sharing.View;
+        // Recheck under a write lock only when a new balance or destination needs a reference.
+        if (!issue && sharing.View.Members.Any(member => member.QrKey is not null && member.PaymentReference is null))
+        {
+            tx.Rollback();
+
+            return ReadShared(code, issue: true);
+        }
+
+        var result = WithPaidReferences(tx, draft, sharing.View);
+
+        tx.Commit();
+
+        return result;
+    }
+
+    private static FriendView WithPaidReferences(SqliteTransaction tx, Draft draft, FriendView view)
+    {
+        if (!view.Members.Any(member => member.Status == "paid"))
+            return view;
 
         var paid = tx.Query("""
             SELECT m.MemberNo, q.Reference FROM PaymentRequests q
@@ -330,9 +354,9 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
             """, row => (Code: ShortCode(row.GetInt32(0), 3), Reference: row.GetString(1)), draft.Id, draft.CollectionCycle)
             .ToLookup(row => row.Code, row => row.Reference);
 
-        return sharing.View with
+        return view with
         {
-            Members = sharing.View.Members.Select(member => member.Status == "paid"
+            Members = view.Members.Select(member => member.Status == "paid"
                 ? member with { PaymentReference = paid[member.Code].LastOrDefault() }
                 : member).ToArray()
         };

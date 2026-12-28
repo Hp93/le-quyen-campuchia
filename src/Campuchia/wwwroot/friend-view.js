@@ -62,6 +62,11 @@ function memberBreakdown(member, hostDetail, showParticipants, owner, members) {
   detail.append(total);
   if (!member.isHost) {
     detail.append(moneyLine("Đã trả", member.netRepaidVnd));
+    if (member.paymentReference) {
+      const reference = element("div", undefined, "line");
+      reference.append(element("span", "Mã tham chiếu"), element("b", member.paymentReference, "friend-reference"));
+      detail.append(reference);
+    }
     if (member.status === "review") {
       const review = element("div", undefined, "line breakdown-balance");
       review.append(element("span", "Trạng thái"), element("b", "Đang kiểm tra"));
@@ -121,10 +126,6 @@ function memberRow(member, hostDetail, owner, previous, members, openQr) {
   if (owner) title.append(element("span", " · " + member.code, "member-code"));
   const badge = element("small", text, "friend-status");
   label.append(title, badge);
-  if (member.paymentReference) {
-    label.append(element("span", member.paymentReference, "friend-reference"));
-    if (member.requiresQrOpen) label.append(element("small", "Mở QR để kích hoạt", "friend-activation"));
-  }
   summary.append(avatar, label, element("b", money(amount), "amount"), icon("down"));
   details.append(summary);
   row.append(details);

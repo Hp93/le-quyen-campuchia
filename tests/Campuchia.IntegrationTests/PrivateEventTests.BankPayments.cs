@@ -21,9 +21,13 @@ public sealed partial class PrivateEventTests
 
         var view = await SharedQr(guest);
 
-        var first = (string?)(await OpenQr(guest, "001", view.Members[1].QrKey!))["reference"];
+        var first = view.Members[1].PaymentReference;
 
-        var second = (string?)(await OpenQr(guest, "002", view.Members[2].QrKey!))["reference"];
+        var second = view.Members[2].PaymentReference;
+
+        Assert.Equal("CPCTAP100101", first);
+
+        Assert.Equal("CPCTAP100201", second);
 
         var amount = (int)view.Members[1].DueVnd;
 

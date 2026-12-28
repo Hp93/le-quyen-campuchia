@@ -712,7 +712,10 @@ def check_payment_qr(browser):
     pages = [context.new_page() for context in contexts]
     for page in pages:
         assert page.goto(base + "/s/TAP1").ok
-        expect(page.locator('[data-member="001"] .friend-reference')).to_have_text("CPCTAP100101")
+        lan = page.locator('[data-member="001"]')
+        expect(lan.locator(".friend-reference")).to_be_hidden()
+        lan.locator("summary").first.click()
+        expect(lan.locator(".friend-reference")).to_have_text("CPCTAP100101")
         expect(page.locator(".friend-status svg")).to_have_count(0)
         expect(page.locator(".friend-heading h1 + .friend-event-status")).to_be_visible()
         page.get_by_role("button", name="Mã QR · Lan · 001").click()

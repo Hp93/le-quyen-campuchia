@@ -170,15 +170,15 @@ public sealed partial class PrivateEventTests
 
         Assert.NotNull(minh);
 
-        using var unissued = await QrRequest(guest, "002", "image", minh);
+        using var issued = await QrRequest(guest, "002", "image", minh);
 
-        Assert.Equal(HttpStatusCode.Conflict, unissued.StatusCode);
+        issued.EnsureSuccessStatusCode();
 
         using var overrideBody = await QrRequest(guest, "002", "open", minh, "{}");
 
         Assert.Equal(HttpStatusCode.BadRequest, overrideBody.StatusCode);
 
-        Assert.Equal(0L, QrCount(host, "1=1"));
+        Assert.Equal(2L, QrCount(host, "1=1"));
 
         using var emptyChunkedOpen = await QrRequest(guest, "001", "open", lan, "");
 

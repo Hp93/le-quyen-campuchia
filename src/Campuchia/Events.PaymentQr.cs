@@ -135,17 +135,22 @@ public sealed partial class Events
             return (null, QrConflict("changed"));
 
         if (!offer.Issued)
-            tx.Execute("""
-                INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
-                    DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
-                VALUES (@p0,@p1,@p2,@p3,@p4,@p11,@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
-                """, eventId, memberId, offer.Version, offer.Payment.Reference, member.DueVnd, destination.Version,
-                destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
-                destination.BankAccountUuid, draft.CollectionCycle, destination.Environment);
+            IssueRequest(tx, draft, memberId, offer, destination);
 
         tx.Commit();
 
         return (offer.Payment, null);
+    }
+
+    private void IssueRequest(SqliteTransaction tx, Draft draft, long memberId, QrOffer offer, QrDestination destination)
+    {
+        tx.Execute("""
+            INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
+                DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
+            VALUES (@p0,@p1,@p2,@p3,@p4,@p11,@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
+            """, draft.Id, memberId, offer.Version, offer.Payment.Reference, offer.Payment.Amount, destination.Version,
+            destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
+            destination.BankAccountUuid, draft.CollectionCycle, destination.Environment);
     }
 
     private Draft WithSharingState(SqliteTransaction tx, Draft draft, FriendView view) =>
@@ -156,7 +161,7 @@ public sealed partial class Events
         };
 
     private (FriendView View, QrDestination? Destination, string? Block) SharingView(
-        SqliteTransaction tx, Draft draft, FriendView view)
+        SqliteTransaction tx, Draft draft, FriendView view, bool issue = false)
     {
         if (draft.CompletedAt is not null || view.FriendsToPay == 0)
             return (view, null, null);
@@ -165,6 +170,8 @@ public sealed partial class Events
             return (view, null, "sharing_qr_setup");
 
         var active = draft.Bill.Members.ToDictionary(row => row.Code);
+
+        var pending = new List<(long MemberId, QrOffer Offer)>();
 
         var members = view.Members.Select(member =>
         {
@@ -175,16 +182,21 @@ public sealed partial class Events
 
             var offer = Offer(tx, draft, id, member, destination);
 
+            if (issue && offer is { Issued: false })
+                pending.Add((id, offer));
+
             return member with
             {
                 QrKey = offer?.Payment.QrKey,
-                PaymentReference = offer?.Payment.Reference,
-                RequiresQrOpen = offer is { Issued: false }
+                PaymentReference = issue || offer is { Issued: true } ? offer?.Payment.Reference : null
             };
         }).ToArray();
 
         if (members.Any(member => member.Status == "due" && member.QrKey is null))
             return (view, destination, "sharing_qr_unavailable");
+
+        foreach (var request in pending)
+            IssueRequest(tx, draft, request.MemberId, request.Offer, destination);
 
         return (view with { Members = members }, destination, null);
     }
