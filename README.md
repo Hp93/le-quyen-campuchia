@@ -2,7 +2,21 @@
 
 Campuchia is a Vietnamese bill-sharing app. The host records expenses in VND, chooses who shared each one and can publish the current bill at a permanent event link.
 
-For a NAS deployment, follow the [Synology deployment runbook](document/deploy-synology.md).
+Start with the [product rules and worked bill](document/spec-v0.2.md), then read the [technical design](document/solution.md) and [known issues and technical debt](document/solution.md#known-issues-and-technical-debt). For production, follow the [Synology deployment runbook](document/deploy-synology.md).
+
+## Code map
+
+[Program.cs](src/Campuchia/Program.cs) configures the web app and registers the feature endpoints. [Host access](src/Campuchia/Features/HostAccess/HostEndpoints.cs) handles Google sign-in and defines the group that requires a host session and CSRF validation for writes.
+
+| Workflow | Start here |
+| --- | --- |
+| Calculate a bill | [Bills](src/Campuchia/Features/Bills) contains bill inputs, validation and the split calculation. |
+| Manage an event | [Events](src/Campuchia/Features/Events) handles drafts, lifecycle changes, corrections and the activity journal. |
+| Share a bill | [Sharing](src/Campuchia/Features/Events/Sharing) serves the public friend view and streams updates. |
+| Collect or record a payment | [Payments](src/Campuchia/Features/Events/Payments) issues VietQRs and applies manual payments, refunds and bank transfers to the event. |
+| Set up and receive bank transfers | [Receiving](src/Campuchia/Features/Receiving) verifies the receiving account. Its [SePay integration](src/Campuchia/Features/Receiving/SePay) passes incoming transfers from webhooks and reconciliation to event payments. |
+
+The [SQLite schema](src/Campuchia/Infrastructure/Persistence/Schema.sql) and [schema reference](document/database-schema.md) describe the stored data. The [browser UI](src/Campuchia/wwwroot) contains the host editor and public friend page. The [test projects](tests) follow the same feature groups and share bill fixtures. See [Run the checks](#run-the-checks) for the test commands.
 
 ## Build and run locally
 
@@ -54,7 +68,7 @@ See the [database schema reference](document/database-schema.md) for tables, rel
 
 ### Reset the development database
 
-Development databases use the latest schema. After a schema change, point `DataDirectory` to a fresh directory or stop the app and rename the old SQLite file to preserve it. The fresh database starts with empty accounts, events and payment history. A database created before E05 can display pending refunds and will reject recording them because its payment amount constraint permits only positive entries.
+Development databases use the latest schema. After a schema change, point `DataDirectory` to a fresh directory or stop the app and rename the old SQLite file to preserve it. The fresh database starts with empty accounts, events and payment history. A database with an older positive-only payment constraint can display pending refunds and will reject recording them because refunds are stored as negative entries.
 
 ```powershell
 Rename-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db' -NewName 'campuchia.before-schema-change.db'
@@ -64,7 +78,7 @@ If you configured `DataDirectory`, use the database file in that directory. In D
 
 ## Test SePay webhooks locally
 
-Campuchia uses SePay Test mode and the CLI to deliver signed sandbox transactions to localhost. No deployment, public URL or real transfer is needed. See the [E06 design](document/E06/solution.md).
+Campuchia uses SePay Test mode and the CLI to deliver signed sandbox transactions to localhost. No deployment, public URL or real transfer is needed. See the [receiving verification](document/solution.md#receiving-verification).
 
 ### One-time setup
 
@@ -116,7 +130,7 @@ sepay sandbox simulate payment_in --bank-account <bank-account-xid> --amount 100
 
 Use `--override` to set the complete transfer memo. Campuchia checks the signed memo against the current probe even when SePay leaves `code` blank. The `--code` option pre-fills the result and accepts only ten characters. Expect HTTP 200 in the listener and **Đã nhận và xác thực** for the current attempt in Campuchia. An unrelated notification can also receive 200. No bill should change. If nothing arrives, check the company, webhook ID, selected account and webhook filters. For 401, check the Test webhook signing secret and system clock. Retry with a fresh probe code.
 
-SePay can also extract `code` from the memo. In my.sepay.vn, open **Cấu hình Công ty → Cấu hình chung → Cấu trúc mã thanh toán**. Enable **Nhận diện mã thanh toán** and create an active template with prefix `CPC`, minimum and maximum suffix length 9, and character type **Số và chữ**. This is optional for the E06 diagnostic. [SePay payment code settings](https://developer.sepay.vn/en/sepay-webhooks/cau-hinh-ma-thanh-toan)
+SePay can also extract `code` from the memo. In my.sepay.vn, open **Cấu hình Công ty → Cấu hình chung → Cấu trúc mã thanh toán**. Enable **Nhận diện mã thanh toán** and create an active template with prefix `CPC`, minimum and maximum suffix length 9, and character type **Số và chữ**. This is optional for the delivery diagnostic. [SePay payment code settings](https://developer.sepay.vn/en/sepay-webhooks/cau-hinh-ma-thanh-toan)
 
 **Kiểm tra tài khoản** reads the account list using the Test mode API token and compares the saved recipient. Use the number and beneficiary name displayed for the personal TPBank account in Test mode, including leading zeros and the spelling SePay provides. **Nhận thông báo thử** verifies a signed callback and can succeed independently of account lookup. [Test mode bank accounts](https://developer.sepay.vn/en/tien-ich-khac/test-mode/tai-khoan-ngan-hang) · [Test mode API Access](https://developer.sepay.vn/en/tien-ich-khac/test-mode/api-access)
 
@@ -144,11 +158,11 @@ try {
 }
 ```
 
-The test starts a fresh HTTPS host and CLI listener, simulates one transfer and asserts that the current attempt is verified without creating an event or payment. The initial CLI sign-in and reauthorization if access is revoked require a person. Verify direct HTTPS delivery separately after deployment. [Sandbox test acceptance criteria](document/E06/acceptance.md#automated-sandbox-test) · [SePay CLI authentication](https://developer.sepay.vn/en/agents/cli/xac-thuc)
+The test starts a fresh HTTPS host and CLI listener, simulates one transfer and asserts that the current attempt is verified without creating an event or payment. The initial CLI sign-in and reauthorization if access is revoked require a person. Verify direct HTTPS delivery separately after deployment. [Sandbox test](tests/Campuchia.IntegrationTests/Receiving/SePaySandboxTests.cs) · [SePay CLI authentication](https://developer.sepay.vn/en/agents/cli/xac-thuc)
 
 ### Open individual Test VietQRs
 
-Configure a dedicated mock TPBank recipient in SePay Test mode. Complete the recipient, API and signed delivery checks before sharing an event with an outstanding payment. The public page opens with **Xem mã QR** beside every payable balance. If verification lapses, the same link becomes available again once every payable balance has a valid request. The download carries the Test warning. [E07 sandbox walkthrough](document/E07/acceptance.md#verification-plan-and-scope)
+Configure a dedicated mock TPBank recipient in SePay Test mode. Complete the recipient, API and signed delivery checks before sharing an event with an outstanding payment. The public page opens with **Mã QR** beside every payable balance. If verification lapses, the same link becomes available again once every payable balance has a valid request. The download carries the Test warning. [Payment request lifecycle](document/solution.md#request-identity)
 
 For the offline two-viewer browser check, start the fixture in one terminal and run the Python check in another.
 
@@ -157,7 +171,7 @@ dotnet run --project tests/Campuchia.IntegrationTests -c Release -- --serve-qr
 ```
 
 ```powershell
-python tests/browser_check.py --qr-only
+python tests/Browser/browser_check.py --qr-only
 ```
 
 Install Pillow and zxing-cpp in the browser test environment and add `--decode-qr` to decode the downloaded image independently of Campuchia.
@@ -166,7 +180,7 @@ Install Pillow and zxing-cpp in the browser test environment and add `--decode-q
 
 With the Test account verified, publish a bill and open a friend's QR to create its request. Use SePay Test mode to simulate one incoming transfer for the exact amount and message. To exercise recovery, stop Campuchia and its local Test listener after issuing the QR, simulate the transfer and restart Campuchia against the same database. The startup scan should confirm the payment with the original bank time. Check **Lịch sử hoạt động** on the event and **Đối soát giao dịch** under **Tài khoản**.
 
-The server checks again every 15 minutes and saves each run in SQLite. Set `SePay:ReconciliationLookbackHours` in configuration to change the hard cutoff from 24 hours. Older transfers can be verified and recorded manually by the host. Use **Hoàn tất sự kiện** to stop collection and **Mở lại sự kiện** to resume it with fresh QR requests. See the [E08 verification plan](document/E08/acceptance.md#verification-and-evidence).
+The server checks again every 15 minutes and saves each run in SQLite. Set `SePay:ReconciliationLookbackHours` in configuration to change the hard cutoff from 24 hours. Older transfers can be verified and recorded manually by the host. Use **Hoàn tất sự kiện** to stop collection and **Mở lại sự kiện** to resume it with fresh QR requests. See the [recovery rules](document/solution.md#reconciliation).
 
 ### Configure a deployed receiving endpoint
 
@@ -211,9 +225,9 @@ Once it is listening, run the following in another terminal. Install Playwright 
 
 ```powershell
 python -m pip install playwright
-python tests/browser_check.py
+python tests/Browser/browser_check.py
 ```
 
-For installed Chrome, use `python tests/browser_check.py --channel chrome`. Stop the test server with **Ctrl+C** and restart it before repeating the suite.
+For installed Chrome, use `python tests/Browser/browser_check.py --channel chrome`. Stop the test server with **Ctrl+C** and restart it before repeating the suite.
 
-See the [E02 acceptance criteria](document/E02/acceptance.md) for the remaining checks, including live Google sign-in.
+The fixture uses simulated identities. Verify [Google sign-in](#enable-google-sign-in) separately with the configured host and an unlisted account.

@@ -8,8 +8,8 @@
     <PackageReference Include="Google.Apis.Auth" Version="1.73.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
-    <EmbeddedResource Include="Schema.sql" />
-    <EmbeddedResource Include="TestQrLabel.bin" />
+    <EmbeddedResource Include="Infrastructure/Persistence/Schema.sql" LogicalName="Campuchia.Schema.sql" />
+    <EmbeddedResource Include="Features/Events/Payments/TestQrLabel.bin" LogicalName="Campuchia.TestQrLabel.bin" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="App_Data\" />
