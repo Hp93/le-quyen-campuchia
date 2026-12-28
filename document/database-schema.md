@@ -1,6 +1,6 @@
 # Campuchia database schema
 
-**Schema through E08.** [Schema.sql](../src/Campuchia/Schema.sql) defines 19 application tables, including the four receiving tables, [issued QR requests](#paymentrequests) and four journals. The [E08 tables and additions](#e08-schema-changes) are described below.
+[Schema.sql](../src/Campuchia/Infrastructure/Persistence/Schema.sql) defines 19 application tables, including the four receiving tables, [issued QR requests](#paymentrequests) and four journals. See also [lifecycle and bank settlement](#lifecycle-and-bank-settlement).
 
 ## Database setup and conventions
 
@@ -8,7 +8,7 @@
 - All implemented tables use SQLite `STRICT` typing. Columns marked nullable below permit SQL `NULL`. UTC timestamps use ISO 8601 text with milliseconds except for the integer Unix seconds in receiving checks and probes. `EventDate` is a calendar date in `YYYY-MM-DD` format.
 - All monetary columns are named `Amount` and represent whole VND. `Expenses.Amount` uses `REAL` with a whole-number check. `PaymentEntries.Amount` and signed `MemberDues.Amount` use `INTEGER`. The amounts are numeric and the database has no currency column.
 
-[Database startup](../src/Campuchia/Database.cs) · [Repository rules](../AGENTS.md)
+[Database startup](../src/Campuchia/Infrastructure/Persistence/Database.cs) · [Repository rules](../AGENTS.md)
 
 ## Current relationships
 
@@ -55,7 +55,7 @@ A verified host account. Google sign-in looks up the account by the provider's s
 | `DisplayName` | TEXT, nullable | Optional preferred name. Name lookups for new event hosts and payment history use it first when present. |
 | `CreatedAt` | TEXT | When the account row was first created. |
 
-[Host sign-in and sessions](../src/Campuchia/HostAccess.cs)
+[Host sign-in and sessions](../src/Campuchia/Features/HostAccess/HostAccess.cs)
 
 ## HostSessions
 
@@ -69,7 +69,7 @@ Revocable server-side sessions for signed-in hosts. Sign-out deletes the session
 
 ## Receiving settings
 
-[E06 verification](E06/solution.md#state-storage-and-concurrency) uses four tables. Keep account numbers as digit strings and credentials as protected binary values. Diagnostic writes never settle an event.
+[Receiving verification](solution.md#receiving-verification) uses four tables. Keep account numbers as digit strings and credentials as protected binary values. Diagnostic writes never settle an event.
 
 | Table | Columns and keys | Rules |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ One saved bill. `AccountId` scopes owner operations. `EventCode` identifies the 
 | `UpdatedAt` | TEXT | Server timestamp of the latest saved bill edit or payment change, initialized when the event is created. |
 | `ShareStatus` | TEXT | `draft`, `on`, or `off`. Defaults to `draft`. Only `on` allows public reads. Changing sharing leaves the bill revision and update time intact. |
 
-The `EventsByAccountDate` index supports listing an account's events by date. [Event store](../src/Campuchia/Events.cs)
+The `EventsByAccountDate` index supports listing an account's events by date. [Event store](../src/Campuchia/Features/Events/Events.cs)
 
 ## Members
 
@@ -181,11 +181,11 @@ Private history for incoming payments and outgoing refunds recorded by the owner
 | `RecordedAt` | TEXT | Server time when this action was recorded. For a reversal, this is when the reversal was recorded. |
 | `ReversesEntryId` | INTEGER, nullable | Empty for original payments and refunds. For a reversal, links to an original entry in the same event and for the same member. Uniqueness permits one reversal per original. |
 
-The `PaymentEntriesByEvent` index supports reading history newest first by entry ID. The unique key on `(EventId, MemberId, EntryId)` backs the reversal's composite foreign key. Net repayments sum signed original entries with no linked reversal. At zero balance, the last effective entry by ID determines the paid or refunded status. [Payment writes and history](../src/Campuchia/Events.Payments.cs) · [Settlement calculation](../src/Campuchia/FriendView.cs)
+The `PaymentEntriesByEvent` index supports reading history newest first by entry ID. The unique key on `(EventId, MemberId, EntryId)` backs the reversal's composite foreign key. Net repayments sum signed original entries with no linked reversal. At zero balance, the last effective entry by ID determines the paid or refunded status. [Payment writes and history](../src/Campuchia/Features/Events/Payments/Events.Payments.cs) · [Settlement calculation](../src/Campuchia/Features/Events/Sharing/FriendView.cs)
 
 ### Retry identity
 
-An exact payment or refund retry matches the complete set linked to one entry and its normalized details, including direction. A reversal retry matches the original entry and reversal reason. The event revision guards bill edits. The server assigns `ActionId` to connect entries with their journal rows. [Refund write rules](E05/solution.md#apply-exactly-once)
+An exact payment or refund retry matches the complete set linked to one entry and its normalized details, including direction. A reversal retry matches the original entry and reversal reason. The event revision guards bill edits. The server assigns `ActionId` to connect entries with their journal rows. [Refund write rules](solution.md#ledger-and-history)
 
 ## Journal tables
 
@@ -255,7 +255,7 @@ A single confirmation produces an Update per settled line. Each shares the recei
 
 Group rows by `ActionId`. Use `JournalId` order across tables to replay changes even when timestamps coincide or the clock moves backwards. Journal timestamps are the observed times of individual writes. A UUID identifies a group and has no chronological meaning. The event revision remains the concurrency check for bill edits.
 
-Each journal has two indexes. The `ByAction` index covers `(ActionId, JournalId)` and `BySource` covers its source key followed by `JournalId`. For participant history use `(ExpenseId, MemberId, JournalId)`. To reconstruct a due, find its Add and replay the complete creation action, including all member and expense deltas. Look up effective payments and reversals through their `ActionId` at the same boundary. [Reconstruction example and rules](E04/solution.md#reconstruct-a-receipt)
+Each journal has two indexes. The `ByAction` index covers `(ActionId, JournalId)` and `BySource` covers its source key followed by `JournalId`. For participant history use `(ExpenseId, MemberId, JournalId)`. To reconstruct a due, find its Add and replay the complete creation action, including all member and expense deltas. Look up effective payments and reversals through their `ActionId` at the same boundary. [Ledger and history](solution.md#ledger-and-history)
 
 ## Reconciliation
 
@@ -263,7 +263,7 @@ For every member and expense, compare signed open dues with current shares less 
 
 ## PaymentRequests
 
-Each row records one [payment request](E07/solution.md#request-identity-and-storage) for both direct transfers and VietQR. Publishing saves eligible requests. A shared bill read saves any missing replacements before returning their CPC references. Opening the QR reuses the same request.
+Each row records one [payment request](solution.md#request-identity) for both direct transfers and VietQR. Publishing saves eligible requests. A shared bill read saves any missing replacements before returning their CPC references. Opening the QR reuses the same request.
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
@@ -277,21 +277,21 @@ Each row records one [payment request](E07/solution.md#request-identity-and-stor
 | `IssuedAt` | TEXT | UTC issuance timestamp. |
 | `ClosedAt`, `CloseReason` | TEXT, nullable pair | Both null while open. Close once with a UTC time and `paid`, `balance_changed`, `member_removed`, `destination_changed` or `review`. |
 
-The unique partial index `OpenPaymentRequest` covers `(EventId, MemberId) WHERE ClosedAt IS NULL`. Allocate the next version under the writer lock using the greatest stored version. Never wrap or reuse a reference. Changing the debt, removing a member or changing the destination retires affected requests within the corresponding write. Sharing off or temporary verification loss only hides eligible requests. No image bytes or credentials are stored here. [QR lifecycle](../src/Campuchia/Events.PaymentQr.cs)
+The unique partial index `OpenPaymentRequest` covers `(EventId, MemberId) WHERE ClosedAt IS NULL`. Allocate the next version under the writer lock using the greatest stored version. Never wrap or reuse a reference. Changing the debt, removing a member or changing the destination retires affected requests within the corresponding write. Sharing off or temporary verification loss only hides eligible requests. No image bytes or credentials are stored here. [QR lifecycle](../src/Campuchia/Features/Events/Payments/Events.PaymentQr.cs)
 
-## E08 schema changes
+## Lifecycle and bank settlement
 
-[E08](E08/solution.md) adds event lifecycle, bank receipts and reconciliation run history to the schema. Signed dues link to exact payment entries.
+The following fields connect [event state](solution.md#three-independent-states), requests and payments.
 
 ### Event lifecycle and request identity
 
 | Table | Definition | Invariant |
 | --- | --- | --- |
-| `Events` | Add nullable UTC TEXT `CompletedAt` and positive INTEGER `CollectionCycle` default 1. Null completion time means running. Increment the cycle only on reopen. | Only an owner command sets or clears `CompletedAt`. Keep `ShareStatus` independent. Closing or reopening increments `Revision` and changes `UpdatedAt`. No due, payment or review determines completion. |
-| `ReceivingProfiles` | Add nullable TEXT `BankAccountUuid` from the verified SePay account. | Clear on destination change. Require a verified UUID before issuing new requests. |
-| `PaymentRequests` | Add required TEXT `BankAccountUuid` and positive INTEGER `CollectionCycle` to the snapshot. Allow `event_done` as a closure reason. Add UNIQUE `(EventId, MemberId, RequestId)`. | Closing an event retires all its open requests in the same transaction. Reopening never clears `ClosedAt`. An unpaid member needs a fresh version on next open. |
-| `PaymentEntries` | Add nullable UNIQUE INTEGER `RequestId` and a composite foreign key `(EventId, MemberId, RequestId)` to `PaymentRequests`. | A positive settlement closes at most one issued request. Set the link for an automatic payment or a manual payment closing an issued request. No request is required for ordinary manual settlement. Refunds and reversals leave it null. Never reuse the original link after reversal. |
-| `PaymentEntries` | Extend `Method` with `sepay`. Make `ActorAccountId` nullable only for `sepay` and require it for manual methods. | Require system entries to be positive, request-linked, unreversed originals with a system reason, null actor and null manual reference. Keep the existing action UUID, journal and payment time rules. Reject manual reversal of a system payment. |
+| `Events` | Nullable UTC TEXT `CompletedAt` and positive INTEGER `CollectionCycle` default 1. Null completion time means running. Increment the cycle only on reopen. | Only an owner command sets or clears `CompletedAt`. Keep `ShareStatus` independent. Closing or reopening increments `Revision` and changes `UpdatedAt`. No due, payment or review determines completion. |
+| `ReceivingProfiles` | Nullable TEXT `BankAccountUuid` from the verified SePay account. | Clear on destination change. Require a verified UUID before issuing new requests. |
+| `PaymentRequests` | Required TEXT `BankAccountUuid` and positive INTEGER `CollectionCycle` to the snapshot. Closure reasons include `event_done`. UNIQUE `(EventId, MemberId, RequestId)`. | Closing an event retires all its open requests in the same transaction. Reopening never clears `ClosedAt`. An unpaid member needs a fresh version on next open. |
+| `PaymentEntries` | Nullable UNIQUE INTEGER `RequestId` and a composite foreign key `(EventId, MemberId, RequestId)` to `PaymentRequests`. | A positive settlement closes at most one issued request. Set the link for an automatic payment or a manual payment closing an issued request. No request is required for ordinary manual settlement. Refunds and reversals leave it null. Never reuse the original link after reversal. |
+| `PaymentEntries` | `ActorAccountId` is null for `sepay` and required for manual methods. | Require system entries to be positive, request-linked, unreversed originals with a system reason, null actor and null manual reference. Keep the existing action UUID, journal and payment time rules. Reject manual reversal of a system payment. |
 
 ### BankReceipts
 
@@ -310,7 +310,7 @@ One private source record for an automatic settlement or the first actionable ex
 | `Decision` | TEXT | `credited`, `underpaid` or `retired`. The latter two suspend collection without changing dues. |
 | `RunId` | INTEGER, nullable | Foreign key to `ReconciliationRuns` for API observations only. |
 
-For `credited`, require one `sepay` entry with the same request and amount at commit. Verify all and only the current open dues for that member were linked. For an exception, the receipt alone allocates nothing. Read outstanding holds through the original request. Preserve earlier decisions for E09. Uniqueness of the two source IDs protects retries within each source. Conditional request closure, unique `PaymentEntries.RequestId` and conditional due allocation protect against the other source reporting the same transfer under a different ID. Never require ID translation or a second receipt.
+For `credited`, require one `sepay` entry with the same request and amount at commit. Verify all and only the current open dues for that member were linked. For an exception, the receipt alone allocates nothing. Read outstanding holds through the original request. Retain the original decision across edits and reopening. Uniqueness of the two source IDs protects retries within each source. Conditional request closure, unique `PaymentEntries.RequestId` and conditional due allocation protect against the other source reporting the same transfer under a different ID. Never require ID translation or a second receipt.
 
 ### ReconciliationRuns
 
@@ -332,4 +332,4 @@ Persist one row per attempted check for a configured owner and the selected rece
 
 Index `(AccountId, Environment, BankAccountUuid, Status, PeriodTo DESC)` for the latest successful end time. Enforce one running scan per profile with a unique partial index on `(AccountId, Environment) WHERE Status='running'`. The single application instance marks unfinished runs interrupted on restart. Retain completed runs. Derive the start of any skipped history from the prior successful end or earliest relevant issuance, and the actual `PeriodFrom`. Update counters with each processed outcome in the same transaction, then mark success only after every page has committed. A capped success covers only its recorded interval. Skips and failures never move the checkpoint.
 
-[Automatic recovery rules](E08/solution.md#automatic-recovery-after-a-webhook-outage) · [Acceptance criteria](E08/acceptance.md) · [Delivery plan](EPICS.md)
+[Automatic recovery rules](solution.md#reconciliation)

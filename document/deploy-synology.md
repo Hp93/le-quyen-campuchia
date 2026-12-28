@@ -36,29 +36,18 @@ Build the image on your Windows workstation and import it into Container Manager
 
    If PowerShell blocks scripts, run `powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1` from the repository root. Add `-Platform linux/arm64` for an ARM NAS. This setting applies only to that PowerShell process.
 
-2. Check the displayed platform matches your NAS and record the image tag and numeric user for step 3. The current image uses UID `1654`. Sign in to DSM and open **Container Manager → Image → Action → Import → Add from file**. Upload the displayed `.tar` file and wait for the image and tag to appear. Keep the archive for recovery. [Synology image import](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_image)
-
 ## 3. Create the project
 
-Use a local NAS volume and a fresh `data` directory for the first deployment. Keep the SQLite directory together so its database and any journal or WAL files survive replacement.
+Use a local NAS volume and a fresh `AppData` directory for the first deployment. Keep the SQLite directory together so its database and any journal or WAL files survive replacement.
 
 | NAS path under `/volume1/docker/campuchia` | Container path | Purpose |
 | --- | --- | --- |
-| `data/` | `/data` | Read/write SQLite data, including `campuchia.db` and its sidecar files |
-| `logs/` | `/data/logs` | Read/write daily application JSON logs |
-| `session/` | `/home/app/.aspnet/DataProtection-Keys` | Read/write keys for sign-in and antiforgery cookies |
+| `AppData/` | `/data` | Read/write SQLite data, including `campuchia.db` and its sidecar files |
+| `AppData/logs/` | `/data/logs` | Read/write daily application JSON logs |
 | `config/appsettings.json` | `/app/appsettings.json` | Read-only app settings |
-| `config/appsettings.Production.json` | `/app/appsettings.Production.json` | Optional read-only production overrides and secrets |
 | `receiving-keys/` and `certificates/receiving.pfx` | See step 5 | SePay only. Keep both to preserve access to saved credentials |
 
-On the **NAS**, create the directories and give the app's numeric UID access to its writable mounts. Substitute the UID from step 2 if it differs. Restrict the parent DSM shared folder to deployment and backup operators.
-
-```sh
-cd /volume1/docker
-sudo mkdir -p campuchia/project campuchia/data campuchia/logs campuchia/session campuchia/config
-sudo chown 1654 campuchia/data campuchia/logs campuchia/session
-sudo chmod 0700 campuchia/data campuchia/logs campuchia/session campuchia/config
-```
+On the **NAS**, create the directories and give the app's numeric UID access to its writable mounts. Restrict the parent DSM shared folder to deployment and backup operators.
 
 Save the following as `/volume1/docker/campuchia/config/appsettings.json`. Register `https://campuchia.example.com` as the Google Web application client's authorized JavaScript origin and `https://campuchia.example.com/auth/google` as its redirect URI. Enter the client ID and the host's verified primary Google email. If the OAuth app is in Testing, add the host as a test user where required. [Google setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
 
@@ -79,58 +68,62 @@ Save the following as `/volume1/docker/campuchia/config/appsettings.json`. Regis
 }
 ```
 
-Campuchia defaults to Production. Use the optional `appsettings.Production.json` for deployment secrets such as the receiving-certificate password. It overrides matching values from `appsettings.json`. ASP.NET Core loads these two filenames in Production, so put any existing deployable secrets in the production override. Set each mounted JSON file's owner to the image UID and mode to `0600`. Create each file before adding its bind mount. After editing either file on the NAS, recreate the container so it starts with the latest configuration. [ASP.NET Core configuration](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/?view=aspnetcore-10.0)
+Campuchia defaults to Production.
 
-Set `SePay.TrustedProxy` to the connector's IP as seen by Campuchia. This setting applies to the entire app, including Google sign-in and the host session, even when SePay is disabled. The example assumes the connector runs on a separate LAN device at `192.168.0.2`. If the connector runs on the NAS or in another container, verify the observed IP using the HTTPS probe and troubleshooting steps below.
+Set `SePay.TrustedProxy` to the connector's IP as seen by Campuchia. This setting applies to the entire app, including Google sign-in and the host session, even when SePay is disabled
 
-In **Container Manager → Project → Create**, name the project `campuchia`, choose `/volume1/docker/campuchia/project` and paste the YAML below. Substitute the imported image tag and replace `192.168.0.1` with the **NAS's LAN IP**. Uncomment the optional JSON bind only if the file exists. For an existing project, replace the YAML and redeploy it. [Synology project setup](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)
+Example appsettings.json file:
+
+```json
+{
+  "Logging": {
+    "File": {
+      "MinimumLevel": "Warning"
+    }
+  },
+  "Google": {
+    "ClientId": "REPLACE_WITH_GOOGLE_APP_ID",
+    "AllowedEmail": "doesthemoonalsofall@gmail.com"
+  },
+  "SePay": {
+    "TrustedProxy": "172.28.0.1",
+    "PublicOrigin": "https://pay.phamhung.vn",
+    "KeyDirectory": "/data/receiving-keys",
+    "KeyCertificate": "/data/certificates/receiving.pfx",
+    "KeyCertificatePassword": "REPLACE_WITH_PFX_PASSWORD"
+  }
+}
+```
+
+In **Container Manager → Project → Create**, name the project `le-quyen-campuchia`, choose `/volume1/docker/le-quyen-campuchia` and paste the YAML file `compose.yaml` in the `scripts` folder.
+
+Example yaml file:
 
 ```yaml
 services:
   app:
     image: campuchia:REPLACE_WITH_RELEASE_TAG
+    user: "REPLACE_WITH_NAS_USER_UID:REPLACE_WITH_NAS_USER_GID"
     restart: unless-stopped
     ports:
-      - "192.168.0.1:18080:8080"
+      - "18080:8080"
+    dns:
+      - "1.1.1.1"
     volumes:
-      - /volume1/docker/campuchia/data:/data
-      - /volume1/docker/campuchia/logs:/data/logs
-      - /volume1/docker/campuchia/session:/home/app/.aspnet/DataProtection-Keys
-      - /volume1/docker/campuchia/config/appsettings.json:/app/appsettings.json:ro
-      # - /volume1/docker/campuchia/config/appsettings.Production.json:/app/appsettings.Production.json:ro
+      - /volume1/docker/le-quyen-campuchia/AppData:/data
+      - /volume1/docker/le-quyen-campuchia/AppData/certificates/receiving.pfx:/data/certificates/receiving.pfx:ro
+      - /volume1/docker/le-quyen-campuchia/config/appsettings.json:/app/appsettings.json:ro
 ```
 
-Compose creates its default network and publishes NAS port `18080` to Campuchia's HTTP port `8080`. Keep `18080` on the LAN and leave router port forwarding disabled for it. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
-
-Confirm the container is running and `data/campuchia.db` appears on the NAS. `Logging.File.MinimumLevel` in `appsettings.json` controls which entries Campuchia writes to the mounted `logs` directory. The directory can stay empty until an entry reaches that level. Container Manager captures console output separately using the NAS Docker logging defaults.
+Confirm the container is running and `campuchia.db` appears on the NAS folder. `Logging.File.MinimumLevel` in `appsettings.json` controls which entries Campuchia writes to the mounted `logs` directory. The directory can stay empty until an entry reaches that level. Container Manager captures console output separately using the NAS Docker logging defaults.
 
 ## 4. Route Cloudflare Tunnel and verify the release
 
-From the device or network where `cloudflared` runs, check that `http://192.168.0.1:18080/healthz` returns HTTP 200. Use the actual NAS LAN IP and the host port from your Compose file.
-
-For a new dashboard-managed connector, keep the tunnel token in a protected file and use `tunnel run --token-file /run/secrets/tunnel-token` with that file mounted read-only. Use a `cloudflared` version that supports `--token-file` and make the file readable by the connector's container user. [Cloudflare connector parameters](https://developers.cloudflare.com/tunnel/reference/run-parameters/)
-
-In Cloudflare, open **Networking → Tunnels**, select your tunnel and add or edit the **Published application** route. Use hostname `campuchia.example.com` and service URL `http://192.168.0.1:18080`, with your NAS address. Cloudflare terminates public TLS and forwards the original scheme in `X-Forwarded-Proto`. Campuchia accepts that header from the IP in `SePay.TrustedProxy`. Keep the route reachable by signed-out guests and the SePay sender if you use shared links and direct webhooks. A hostname-wide Cloudflare Access login would block those clients. [Publish an application](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Cloudflare request headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
-
-1. From an intended client network, run the checks below. Expect **200** for health and **415** for the webhook probe. The probe omits the JSON content type to verify that the request reached Campuchia and passed its HTTPS check without processing a transaction.
-
-   ```sh
-   curl -i https://campuchia.example.com/healthz
-   curl -i -X POST https://campuchia.example.com/api/webhooks/sepay/test
-   ```
-
-2. Open `https://campuchia.example.com/` and sign in with the configured Google account. Create a disposable draft, save an edit, reload and check that it persisted.
-3. Publish a test event with no outstanding payments and open its share link in a signed-out browser. Make an edit in the host browser and confirm the shared page refreshes through the tunnel via Server-Sent Events.
-4. Recreate the container using the same image and mounts, then check the draft, share link and current host session again. On DSM versions with standalone `docker-compose`, substitute it for `docker compose`. During a maintenance window, confirm that both Campuchia and the connector recover after a NAS reboot.
-
-   ```sh
-   cd /volume1/docker/campuchia/project
-   sudo docker compose -p campuchia up -d --force-recreate
-   ```
+No special notes, follow standard setup.
 
 ## 5. Optional SePay setup
 
-The host can use private events and manual payments before setting up SePay. To publish an event with outstanding payments, verify the recipient, API access and webhook delivery for the selected environment. Test issues labeled sandbox QRs. Live issues real-money VietQRs and can confirm matching transfers automatically. The Live release requires database definitions that allow both environments in `PaymentRequests`, `BankReceipts` and `ReconciliationRuns`. An existing Test-only database needs an explicit data plan before upgrading. [Database schema](database-schema.md) · [Release checks](EPICS.md#release-checks)
+The host can use private events and manual payments before setting up SePay. To publish an event with outstanding payments, verify the recipient, API access and webhook delivery for the selected environment. Test issues labeled sandbox QRs. Live issues real-money VietQRs and can confirm matching transfers automatically. The Live release requires database definitions that allow both environments in `PaymentRequests`, `BankReceipts` and `ReconciliationRuns`. An existing Test-only database needs an explicit data plan before upgrading. [Database schema](database-schema.md) · [Release checks](solution.md#verification-and-operations)
 
 1. In a private folder on a machine with OpenSSL, run these commands to create a self-signed RSA certificate and package it with its private key as `receiving.pfx`. The first command prompts for a private-key passphrase. The second asks for that passphrase and then for a new PFX export password. Use the export password in step 3.
 

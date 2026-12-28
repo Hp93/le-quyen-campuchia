@@ -2,11 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /source
 COPY src/Campuchia/*.csproj ./
 RUN dotnet restore
-COPY src/Campuchia/*.cs ./
-COPY src/Campuchia/Schema.sql ./
-COPY src/Campuchia/TestQrLabel.bin ./
-COPY src/Campuchia/appsettings.json ./
-COPY src/Campuchia/wwwroot/ ./wwwroot/
+COPY src/Campuchia/ ./
 RUN dotnet publish -c Release --no-restore -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
