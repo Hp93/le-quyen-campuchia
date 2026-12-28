@@ -19,7 +19,7 @@ created from the current schema already has the new table definitions.
    backup=/absolute/path/to/campuchia-before-0001.db
    test -f "$db" && test ! -e "$backup" &&
      sqlite3 -bail "$db" ".backup '$backup'" &&
-     sqlite3 -bail "$db" ".read scripts/migrations/0001-pause-event-collection.sql"
+     sqlite3 -bail "$db" ".read src/Database/migrations/0001-pause-event-collection.sql"
    ```
 
 3. Run the following verification. Expect `1`, then `ok`, with no rows

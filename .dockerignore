@@ -1,5 +1,7 @@
 **
 !src/
+!src/Database/
+!src/Database/Schema.sql
 !src/Campuchia/
 !src/Campuchia/*.cs
 !src/Campuchia/*.csproj

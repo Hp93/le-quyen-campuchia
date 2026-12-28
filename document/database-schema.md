@@ -1,10 +1,10 @@
 # Campuchia database schema
 
-[Schema.sql](../src/Campuchia/Infrastructure/Persistence/Schema.sql) defines 19 application tables, including the four receiving tables, [issued QR requests](#paymentrequests) and four journals. See also [lifecycle and bank settlement](#lifecycle-and-bank-settlement).
+[Schema.sql](../src/Database/Schema.sql) defines 19 application tables, including the four receiving tables, [issued QR requests](#paymentrequests) and four journals. See also [lifecycle and bank settlement](#lifecycle-and-bank-settlement).
 
 ## Database setup and conventions
 
-- The default file is `src/Campuchia/App_Data/campuchia.db` when running locally. Set `DataDirectory` to place the file in another directory. Startup applies the embedded schema in a transaction and enables foreign keys on every connection. Existing production databases use versioned SQL upgrades. [Migration instructions](../scripts/migrations/README.md)
+- The default file is `src/Campuchia/App_Data/campuchia.db` when running locally. Set `DataDirectory` to place the file in another directory. Startup applies the embedded schema in a transaction and enables foreign keys on every connection. Existing production databases use versioned SQL upgrades. [Migration instructions](../src/Database/migrations/README.md)
 - All implemented tables use SQLite `STRICT` typing. Columns marked nullable below permit SQL `NULL`. UTC timestamps use ISO 8601 text with milliseconds except for the integer Unix seconds in receiving checks and probes. `EventDate` is a calendar date in `YYYY-MM-DD` format.
 - All monetary columns are named `Amount` and represent whole VND. `Expenses.Amount` uses `REAL` with a whole-number check. `PaymentEntries.Amount` and signed `MemberDues.Amount` use `INTEGER`. The amounts are numeric and the database has no currency column.
 
