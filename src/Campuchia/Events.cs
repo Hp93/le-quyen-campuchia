@@ -316,7 +316,26 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         var sharing = SharingView(tx, draft, View(tx, draft));
 
-        return sharing.Block is null ? sharing.View : null;
+        if (sharing.Block is not null)
+            return null;
+
+        if (!sharing.View.Members.Any(member => member.Status == "paid"))
+            return sharing.View;
+
+        var paid = tx.Query("""
+            SELECT m.MemberNo, q.Reference FROM PaymentRequests q
+            JOIN Members m USING (EventId,MemberId)
+            WHERE q.EventId=@p0 AND q.CollectionCycle=@p1 AND q.CloseReason='paid'
+            ORDER BY q.Version
+            """, row => (Code: ShortCode(row.GetInt32(0), 3), Reference: row.GetString(1)), draft.Id, draft.CollectionCycle)
+            .ToLookup(row => row.Code, row => row.Reference);
+
+        return sharing.View with
+        {
+            Members = sharing.View.Members.Select(member => member.Status == "paid"
+                ? member with { PaymentReference = paid[member.Code].LastOrDefault() }
+                : member).ToArray()
+        };
     }
 
     #endregion

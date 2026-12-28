@@ -690,7 +690,7 @@ def check_payment_qr(browser):
     manage = owner.new_page()
     assert manage.goto(base + "/events/" + str(draft["id"])).ok
     manage.locator("#open-preview").click()
-    manage.get_by_role("button", name="Xem mã QR · Minh · 002").click()
+    manage.get_by_role("button", name="Mã QR · Minh · 002").click()
     expect(manage.locator(".payment-qr")).to_contain_text("CPCTAP100201")
     image = manage.locator(".payment-qr img").element_handle()
     calls = []
@@ -701,7 +701,7 @@ def check_payment_qr(browser):
     assert 2 <= calls.count(base + "/api/shared/TAP1") <= 3, calls
     manage.keyboard.press("Escape")
     expect(manage.locator(".payment-qr")).to_be_hidden()
-    expect(manage.get_by_role("button", name="Xem mã QR · Minh · 002")).to_be_focused()
+    expect(manage.get_by_role("button", name="Mã QR · Minh · 002")).to_be_focused()
     manage.keyboard.press("Escape")
 
     contexts = [
@@ -712,7 +712,10 @@ def check_payment_qr(browser):
     pages = [context.new_page() for context in contexts]
     for page in pages:
         assert page.goto(base + "/s/TAP1").ok
-        page.get_by_role("button", name="Xem mã QR · Lan · 001").click()
+        expect(page.locator('[data-member="001"] .friend-reference')).to_have_text("CPCTAP100101")
+        expect(page.locator(".friend-status svg")).to_have_count(0)
+        expect(page.locator(".friend-heading h1 + .friend-event-status")).to_be_visible()
+        page.get_by_role("button", name="Mã QR · Lan · 001").click()
         expect(page.locator(".payment-qr img")).to_be_visible()
         expect(page.locator(".payment-qr h2")).to_have_text("Thanh toán cho Lan")
         expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100101")
@@ -772,9 +775,10 @@ def check_payment_qr(browser):
     for page in pages:
         expect(page.locator(".payment-qr img")).to_have_count(0)
         expect(page.locator(".payment-qr [role=status]")).to_have_text("✓ Đã thanh toán")
-        expect(page.get_by_role("button", name="Xem mã QR · Lan · 001")).to_have_count(0)
+        expect(page.get_by_role("button", name="Mã QR · Lan · 001")).to_have_count(0)
+        expect(page.locator(".paid .friend-reference")).to_have_text("CPCTAP100101")
         page.get_by_role("button", name="Đóng", exact=True).click()
-        page.get_by_role("button", name="Xem mã QR · Minh · 002").click()
+        page.get_by_role("button", name="Mã QR · Minh · 002").click()
         expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100201")
     check_qr_download(first, 310000, "CPCTAP100201", "350B")
     old_key = first.locator(".qr-download input").input_value()

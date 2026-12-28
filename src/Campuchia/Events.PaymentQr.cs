@@ -173,7 +173,14 @@ public sealed partial class Events
 
             var id = long.Parse(roster.Id, CultureInfo.InvariantCulture);
 
-            return member with { QrKey = Offer(tx, draft, id, member, destination)?.Payment.QrKey };
+            var offer = Offer(tx, draft, id, member, destination);
+
+            return member with
+            {
+                QrKey = offer?.Payment.QrKey,
+                PaymentReference = offer?.Payment.Reference,
+                RequiresQrOpen = offer is { Issued: false }
+            };
         }).ToArray();
 
         if (members.Any(member => member.Status == "due" && member.QrKey is null))

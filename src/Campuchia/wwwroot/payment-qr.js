@@ -276,9 +276,9 @@ export function paymentQr(renderBill) {
     invalidate();
     if (previous?.trigger?.isConnected) previous.trigger.focus();
     else if (previous?.trigger) {
-      const row = [...document.querySelectorAll("details[data-member]")].find(
+      const row = [...document.querySelectorAll(".friend-card details[data-member]")].find(
         item => item.dataset.member === previous.code && item.getClientRects().length);
-      row?.querySelector("summary")?.focus();
+      (row?.parentElement.querySelector(".friend-qr") ?? row?.querySelector("summary"))?.focus();
     }
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden) suspend(); });
