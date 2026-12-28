@@ -348,7 +348,11 @@ tbody tr:hover { background: #fafaff; }
 .payment-qr .qr-summary { gap: 6px; }
 .payment-qr .qr-details:empty { display: none; }
 .payment-qr .qr-footer { margin: 0; padding: 12px var(--qr-padding); border-top: 1px solid var(--line); }
-.payment-qr .qr-download { padding: 0; }
+.payment-qr .qr-save-hint { display: none; text-align: center; font-size: 13px; }
+@media (any-pointer: coarse) {
+  .payment-qr .qr-save-hint { display: block; }
+  .payment-qr img { -webkit-touch-callout: default; }
+}
 .payment-qr img { display: block; width: min(215px, 100%); height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; }
 .payment-qr .qr-fields { margin: 0; }
 .payment-qr .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px; }

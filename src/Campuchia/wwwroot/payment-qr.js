@@ -117,19 +117,16 @@ export function paymentQr(renderBill) {
     const summary = element("div", undefined, "qr-summary");
     summary.append(element("p", money(payment.amount), "qr-amount"));
     if (test) summary.append(element("p", "Thử nghiệm · Không chuyển tiền thật", "qr-warning"));
-    summary.append(image);
+    summary.append(image, element("p", "Nhấn giữ ảnh QR để lưu về điện thoại.", "hint qr-save-hint"));
     details.append(summary, fields);
-    const form = element("form", undefined, "qr-download");
-    form.method = "post";
-    form.action = selection.path + "/members/" + selection.code + "/qr/download";
-    const key = element("input");
-    key.type = "hidden";
-    key.name = "qrKey";
-    key.value = selection.key;
-    const save = button("Lưu ảnh", null, "outline", "save");
-    save.type = "submit";
-    form.append(key, save);
-    setActions(form, statusButton);
+    const save = button("Lưu ảnh", () => {
+      if (!image.isConnected || !dialog.open || document.hidden || !navigator.onLine) return;
+      const link = element("a");
+      link.href = image.src;
+      link.download = test ? "campuchia-thu-nghiem.png" : "campuchia.png";
+      link.click();
+    }, "outline", "save");
+    setActions(save, statusButton);
     showPending(checked);
   }
 

@@ -746,8 +746,14 @@ def check_payment_qr(browser):
     mobile.locator(".qr-scroll").evaluate("(pane) => pane.scrollTop = pane.scrollHeight")
     expect(footer).to_be_in_viewport()
     expect(thumb).not_to_have_attribute("style", re.compile(re.escape(start)))
+    expect(mobile.locator(".qr-save-hint")).to_be_visible()
+    image_url = mobile.locator(".payment-qr img").get_attribute("src")
+    requests = []
+    mobile.on("request", lambda request: requests.append(request.url))
     with mobile.expect_download(timeout=5000) as captured:
         mobile.get_by_role("button", name="Lưu ảnh").tap()
+    assert captured.value.url == image_url and image_url.startswith("blob:")
+    assert not any("/qr/" in url for url in requests), requests
     assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
     assert captured.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     mobile.set_viewport_size({"width": 360, "height": 1000})
@@ -784,7 +790,7 @@ def check_payment_qr(browser):
         page.get_by_role("button", name="Mã QR · Minh · 002").click()
         expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100201")
     check_qr_download(first, 310000, "CPCTAP100201", "350B")
-    old_key = first.locator(".qr-download input").input_value()
+    old_key = first.request.get(base + "/api/shared/TAP1").json()["members"][2]["qrKey"]
     current = api.get(path).json()
     change = {"revision": current["revision"], "kind": "addExpense", "label": "Nước", "amount": 20000,
               "participantIds": [ids[2]]}

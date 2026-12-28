@@ -110,7 +110,9 @@ Under `/api/shared/{code}/members/{memberCode}/qr`, send the selected row's key 
 | `POST /open` with empty body | 200 JSON containing only `qrKey`, `memberCode`, `name`, `amount`, `bank`, `beneficiary`, `accountNumber`, `reference` and `environment`. This idempotent public action can only materialize the current offer. It grants no bill or ledger writes. |
 | `GET /status` | 200 with `qrKey` and current display name for that open request. No bank details, allocation or replacement. |
 | `GET /image` | 200 `image/png` for the exact open request. |
-| `POST /download` | **Lưu ảnh** submits a URL-encoded form containing only `qrKey`. The server checks the issued request before and after rendering and returns a PNG attachment. |
+| `POST /download` | Accepts a URL-encoded form containing only `qrKey` and returns a validated PNG attachment for existing clients. |
+
+**Lưu ảnh** downloads the displayed PNG directly from its browser blob URL. Touch users can also press and hold the image to use the browser’s image menu. Both methods use the last validated image without a new server check at save time.
 
 Check sharing first. Return indistinguishable 404 for unknown, draft, sharing-off and paused events on every route, and 404 for missing or archived members. For an accessible resource, return 400 for a missing or malformed key, an unexpected body or query overrides. Return 409 with a safe reason such as `paid`, `review`, `refund_due`, `unavailable` or `changed` when blocked, when a well-formed key is obsolete or when a read precedes issuance. Return 503 on transient storage or rendering failure. Errors contain no payment fields. Disallow cross-origin reads and cross-origin opens. Preserve host antiforgery checks and reject guest management requests.
 
