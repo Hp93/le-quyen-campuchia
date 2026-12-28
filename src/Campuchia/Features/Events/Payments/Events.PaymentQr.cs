@@ -146,11 +146,11 @@ public sealed partial class Events
     {
         tx.Execute("""
             INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
-                DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
-            VALUES (@p0,@p1,@p2,@p3,@p4,@p11,@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
+                DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid)
+            VALUES (@p0,@p1,@p2,@p3,@p4,@p10,@p5,'TPBank',@p6,@p7,@p8,@p9)
             """, draft.Id, memberId, offer.Version, offer.Payment.Reference, offer.Payment.Amount, destination.Version,
             destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
-            destination.BankAccountUuid, draft.CollectionCycle, destination.Environment);
+            destination.BankAccountUuid, destination.Environment);
     }
 
     private Draft WithSharingState(SqliteTransaction tx, Draft draft, FriendView view) =>

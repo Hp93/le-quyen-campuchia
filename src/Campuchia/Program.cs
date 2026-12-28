@@ -56,7 +56,7 @@ public static class CampuchiaApp
 
         builder.Services.AddSingleton<ReconciliationWake>();
 
-        builder.Services.AddSingleton(new ReconciliationLimit(builder.Configuration));
+        builder.Services.AddSingleton(new ReconciliationOptions(builder.Configuration));
 
         builder.Services.AddHostedService<Reconciliation>();
 

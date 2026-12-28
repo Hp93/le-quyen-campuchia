@@ -6,8 +6,10 @@ namespace Campuchia.IntegrationTests;
 
 public sealed partial class PrivateEventTests
 {
-    [Fact]
-    public async Task CreditsOnlyTheUnambiguousIssuedReferenceContainedInTheMemo()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreditsOnlyTheUnambiguousIssuedReferenceContainedInTheMemo(bool otherPaymentUnderReview)
     {
         await using var host = new TestHost();
 
@@ -43,6 +45,10 @@ public sealed partial class PrivateEventTests
 
         Assert.Equal("due", view.Members[2].Status);
 
+        if (otherPaymentUnderReview)
+            Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, second!, "fixture-hmac",
+                amount: (int)view.Members[2].DueVnd - 1, extractedCode: second, transactionId: 81004));
+
         Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, $"A{first}{first}Z", "fixture-hmac",
             amount: amount, extractedCode: second, transactionId: 81003));
 
@@ -50,7 +56,9 @@ public sealed partial class PrivateEventTests
 
         Assert.Equal("paid", view.Members[1].Status);
 
-        Assert.Equal("due", view.Members[2].Status);
+        Assert.Equal(otherPaymentUnderReview ? "review" : "due", view.Members[2].Status);
+
+        Assert.Equal("ongoing", view.Status);
     }
 
     [Theory]
@@ -82,7 +90,7 @@ public sealed partial class PrivateEventTests
 
         bank.BookedAt = cutoff.AddSeconds(cutoffOffset);
 
-        clock.Now = cutoff.AddHours(24);
+        clock.Now = cutoff.AddHours(48);
 
         await host.Restart();
 
@@ -110,7 +118,7 @@ public sealed partial class PrivateEventTests
 
         Assert.DoesNotContain("since_id", bank.Query);
 
-        Assert.Equal("ongoing", view.Status);
+        Assert.Equal(expectedPaid ? "complete" : "ongoing", view.Status);
 
         if (expectedPaid)
             Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(reopened, "CPCTAP100101", "fixture-hmac",
@@ -134,14 +142,21 @@ public sealed partial class PrivateEventTests
         Assert.Equal(expectedPaid ? 1L : 0L, count.ExecuteScalar());
     }
 
-    [Fact]
-    public async Task ScheduledReconciliationRecoversAPaymentWhileTheHostStaysOnline()
+    [Theory]
+    [InlineData(null, 480)]
+    [InlineData("120", 120)]
+    public async Task ScheduledReconciliationRecoversAPaymentWhileTheHostStaysOnline(string? configuredMinutes, int expectedMinutes)
     {
         using var bank = new TransactionBank();
 
-        var clock = new ReconciliationClock { HoldScheduledTimers = true };
+        var interval = TimeSpan.FromMinutes(expectedMinutes);
 
-        await using var host = new TestHost { SePayHandler = bank, ReceivingClock = clock };
+        var clock = new ReconciliationClock { ScheduledInterval = interval };
+
+        await using var host = new TestHost
+        {
+            SePayHandler = bank, ReceivingClock = clock, ReconciliationIntervalMinutes = configuredMinutes
+        };
 
         await host.InitializeAsync();
 
@@ -155,13 +170,13 @@ public sealed partial class PrivateEventTests
 
         Assert.Equal("due", (await SharedQr(guest)).Members[1].Status);
 
-        clock.Now = clock.Now.AddMinutes(15);
+        clock.Now += interval;
 
         await WaitForScheduledScan(host, clock, confirmed: 0);
 
         bank.BookedAt = clock.Now.AddMinutes(1);
 
-        clock.Now = clock.Now.AddMinutes(15);
+        clock.Now += interval;
 
         await WaitForScheduledScan(host, clock, confirmed: 1);
 
@@ -183,7 +198,7 @@ public sealed partial class PrivateEventTests
     }
 
     [Fact]
-    public async Task RequiresAnExactPaymentAndRetiresRequestsWhenTheHostCompletesAnEvent()
+    public async Task PausesBankMatchingAndReusesTheRequestWhenTheHostReopensAnEvent()
     {
         await using var host = new TestHost();
 
@@ -212,6 +227,12 @@ public sealed partial class PrivateEventTests
 
         Assert.NotNull(finished.CompletedAt);
 
+        var manualPayment = await PaymentFor(owner, finished);
+
+        using var pausedPayment = await owner.PostAsJsonAsync($"{Events}/{draft.Id}/payments", manualPayment);
+
+        Assert.Equal(HttpStatusCode.Conflict, pausedPayment.StatusCode);
+
         var frozen = await SharedQr(guest);
 
         Assert.Equal("complete", frozen.Status);
@@ -220,6 +241,8 @@ public sealed partial class PrivateEventTests
 
         Assert.Null(frozen.Members[1].QrKey);
 
+        Assert.False(frozen.Members[1].HasOpenRequest);
+
         Assert.Equal("CPCTAP100101", frozen.Members[1].PaymentReference);
 
         Assert.Equal("CPCTAP100101", finished.View!.Members[1].PaymentReference);
@@ -227,32 +250,37 @@ public sealed partial class PrivateEventTests
         Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, "CPCTAP100101", "fixture-hmac",
             amount: 310000, extractedCode: "CPCTAP100101", transactionId: 81002));
 
+        Assert.Equal("due", (await SharedQr(guest)).Members[1].Status);
+
         using var opened = await owner.PostAsJsonAsync($"{Events}/{draft.Id}/reopen", new EventLifecycleChange(finished.Revision));
 
         opened.EnsureSuccessStatusCode();
 
-        var next = await OpenQr(guest, "001", (await SharedQr(guest)).Members[1].QrKey!);
-
-        Assert.Equal("CPCTAP100102", (string?)next["reference"]);
-
         var reopenedMember = (await SharedQr(guest)).Members[1];
 
-        Assert.Equal(new[] { "CPCTAP100102", "CPCTAP100101" }, reopenedMember.PaymentReferences);
+        Assert.Equal("due", reopenedMember.Status);
+
+        Assert.Equal(key, reopenedMember.QrKey);
+
+        Assert.Equal(new[] { "CPCTAP100101" }, reopenedMember.PaymentReferences);
 
         Assert.True(reopenedMember.HasOpenRequest);
 
-        Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, "CPCTAP100101", "fixture-hmac",
-            amount: 310000, extractedCode: "CPCTAP100101", transactionId: 81002));
+        var next = await OpenQr(guest, "001", key);
 
-        Assert.Equal("due", (await SharedQr(guest)).Members[1].Status);
+        Assert.Equal("CPCTAP100101", (string?)next["reference"]);
 
         var retries = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
-            ReceivingTests.Deliver(guest, "CPCTAP100102", "fixture-hmac", amount: 310000,
-                extractedCode: "CPCTAP100102", transactionId: 81003)));
+            ReceivingTests.Deliver(guest, "CPCTAP100101", "fixture-hmac", amount: 310000,
+                extractedCode: "CPCTAP100101", transactionId: 81002)));
 
         Assert.All(retries, status => Assert.Equal(HttpStatusCode.OK, status));
 
-        var paidMember = (await SharedQr(guest)).Members[1];
+        var paidView = await SharedQr(guest);
+
+        Assert.Equal("complete", paidView.Status);
+
+        var paidMember = paidView.Members[1];
 
         Assert.Equal("paid", paidMember.Status);
 
@@ -342,7 +370,7 @@ public sealed partial class PrivateEventTests
     {
         private ITimer? scheduled;
 
-        public bool HoldScheduledTimers { get; init; }
+        public TimeSpan? ScheduledInterval { get; init; }
         public DateTimeOffset Now { get; set; } = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
 
@@ -350,7 +378,7 @@ public sealed partial class PrivateEventTests
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            if (!HoldScheduledTimers || dueTime != TimeSpan.FromMinutes(15))
+            if (dueTime != ScheduledInterval)
                 return base.CreateTimer(callback, state, dueTime, period);
 
             var timer = base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);

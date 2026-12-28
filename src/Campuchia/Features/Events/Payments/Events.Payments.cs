@@ -175,6 +175,9 @@ public sealed partial class Events
                 ? PaymentSaved(original.Id, draft, tx) : PaymentConflict("payment_stale", draft, tx);
         }
 
+        if (draft.CompletedAt is not null)
+            return PaymentConflict("event_done", draft, tx);
+
         var open = ReadDues(tx, id, "MemberId = @p1 AND PaymentEntryId IS NULL AND SupersededAt IS NULL", details.MemberId);
 
         if (!ids.SetEquals(open.Select(row => row.Id)))
@@ -257,16 +260,24 @@ public sealed partial class Events
             RefreshDues(tx, journal, draft, lines.Select(line => line.ExpenseId).Distinct().ToArray(), details.MemberId);
         }
 
-        tx.Execute("UPDATE Events SET Revision = Revision + 1, UpdatedAt = @p0 WHERE EventId = @p1",
-            recordedAt, draft.Id);
-
         var current = draft with { Revision = draft.Revision + 1, UpdatedAt = recordedAt };
 
-        current = current with { View = View(tx, current) };
+        var view = View(tx, current);
+
+        var complete = reversesEntryId is null && details.Amount > 0 &&
+            view.FriendsToPay == 0 && view.PendingReason is null;
+
+        if (complete)
+            current = current with { CompletedAt = recordedAt };
+
+        tx.Execute("UPDATE Events SET Revision = Revision + 1, UpdatedAt = @p0, CompletedAt = @p1 WHERE EventId = @p2",
+            recordedAt, (object?)current.CompletedAt ?? DBNull.Value, draft.Id);
+
+        current = current with { View = complete ? view with { Status = "complete" } : view };
 
         VerifyDues(tx, current);
 
-        CloseInvalidRequests(tx, current, current.View!);
+        CloseInvalidRequests(tx, current, current.View);
 
         return (entryId, current);
     }

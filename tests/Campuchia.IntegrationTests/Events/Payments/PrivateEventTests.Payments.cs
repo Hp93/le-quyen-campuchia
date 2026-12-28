@@ -47,7 +47,9 @@ public partial class PrivateEventTests
 
         Assert.Equal("draft", paid.ShareStatus);
 
-        Assert.Equal("ongoing", paid.View!.Status);
+        Assert.Equal("complete", paid.View!.Status);
+
+        Assert.NotNull(paid.CompletedAt);
 
         using var privateLink = await guest.GetAsync("/api/shared/PAY1");
 
@@ -81,6 +83,8 @@ public partial class PrivateEventTests
 
         Assert.Equal(HttpStatusCode.Conflict, wrongKey.StatusCode);
 
+        var reopened = await ReopenEvent(owner, paid);
+
         var reverse = new ReversePayment(receipts[0].EntryId, "Mistaken receipt");
 
         var reversed = await Confirm(owner, path + "/reverse", reverse);
@@ -89,7 +93,7 @@ public partial class PrivateEventTests
 
         Assert.Equal(reversed.EntryId, repeated.EntryId);
 
-        Assert.Equal(paid.Revision + 1, repeated.Draft.Revision);
+        Assert.Equal(reopened.Revision + 1, repeated.Draft.Revision);
 
         using var doubleReversal = await owner.PostAsJsonAsync(path + "/reverse",
             reverse with { Reason = "Different reason" });
@@ -145,8 +149,10 @@ public partial class PrivateEventTests
 
         Assert.Equal(HttpStatusCode.Conflict, staleExpense.StatusCode);
 
-        var withoutExpense = await Change(owner, receipt.Draft,
-            new { revision = receipt.Draft.Revision, kind = "deleteExpense", expense.Id });
+        var reopened = await ReopenEvent(owner, receipt.Draft);
+
+        var withoutExpense = await Change(owner, reopened,
+            new { revision = reopened.Revision, kind = "deleteExpense", expense.Id });
 
         var removed = await Change(owner, withoutExpense,
             new { revision = withoutExpense.Revision, kind = "removeMember", id = original.MemberId });
@@ -183,7 +189,7 @@ public partial class PrivateEventTests
 
         var first = await Confirm(owner, path, await PaymentFor(owner, draft));
 
-        var saved = first.Draft;
+        var saved = await ReopenEvent(owner, first.Draft);
 
         var expense = saved.Bill.Expenses.Single();
 
@@ -230,8 +236,10 @@ public partial class PrivateEventTests
 
         Assert.Equal(0, second.Draft.View!.Members[1].DueVnd);
 
-        var renamed = await Change(owner, second.Draft,
-            new { revision = second.Draft.Revision, kind = "renameMember", id = command.MemberId, name = "Lan Nguyen" });
+        var reopened = await ReopenEvent(owner, second.Draft);
+
+        var renamed = await Change(owner, reopened,
+            new { revision = reopened.Revision, kind = "renameMember", id = command.MemberId, name = "Lan Nguyen" });
 
         await Change(owner, renamed, new { revision = renamed.Revision, kind = "deleteExpense", expense.Id });
 
@@ -324,6 +332,44 @@ public partial class PrivateEventTests
     }
 
 
+    [Fact]
+    public async Task KeepsTheEventOpenWhenTheLastDueIsPaidWithARefundPending()
+    {
+        using var owner = await SignedInClient("fixture-a");
+
+        var draft = await PaymentEvent(owner, "PAY6");
+
+        var path = $"{Events}/{draft.Id}/payments";
+
+        var payment = await PaymentFor(owner, draft);
+
+        var paid = await Confirm(owner, path, payment);
+
+        var reopened = await ReopenEvent(owner, paid.Draft);
+
+        var expense = Assert.Single(reopened.Bill.Expenses);
+
+        var corrected = await Change(owner, reopened, new DraftChange(reopened.Revision, "editExpense",
+            expense.Id, Label: expense.Label, Amount: 280000, ParticipantIds: expense.ParticipantIds));
+
+        var roster = await Change(owner, corrected, new DraftChange(corrected.Revision, "addMember", Name: "Minh"));
+
+        var friend = roster.Bill.Members[^1];
+
+        var bill = await AddExpense(owner, roster, "Taxi", 10000, [friend.Id]);
+
+        var due = await PaymentFor(owner, bill, 10000, memberIndex: 2);
+
+        var settled = await Confirm(owner, path, due);
+
+        Assert.Equal(0, settled.Draft.View!.FriendsToPay);
+
+        Assert.Equal("refund", settled.Draft.View.PendingReason);
+
+        Assert.Null(settled.Draft.CompletedAt);
+    }
+
+
     private static async Task<Draft> PaymentEvent(HttpClient owner, string code)
     {
         var draft = await Create(owner, NewEvent(code));
@@ -333,11 +379,22 @@ public partial class PrivateEventTests
         return await AddExpense(owner, draft, "Ăn trưa", 310000, [draft.Bill.Members[1].Id]);
     }
 
-    private static async Task<ConfirmPayment> PaymentFor(HttpClient owner, Draft draft, long amount = 310000)
+
+    private static async Task<Draft> ReopenEvent(HttpClient owner, Draft draft)
+    {
+        using var response = await owner.PostAsJsonAsync($"{Events}/{draft.Id}/reopen", new EventLifecycleChange(draft.Revision));
+
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<Draft>())!;
+    }
+
+
+    private static async Task<ConfirmPayment> PaymentFor(HttpClient owner, Draft draft, long amount = 310000, int memberIndex = 1)
     {
         var state = await owner.GetFromJsonAsync<JsonObject>($"{Events}/{draft.Id}/payments");
 
-        var memberId = draft.Bill.Members[1].Id;
+        var memberId = draft.Bill.Members[memberIndex].Id;
 
         var dueIds = state!["openDues"]!.AsArray().Where(row => (string?)row!["memberId"] == memberId)
             .Select(row => (string)row!["dueId"]!).ToArray();

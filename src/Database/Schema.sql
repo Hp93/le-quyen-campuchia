@@ -79,7 +79,6 @@ CREATE TABLE IF NOT EXISTS Events (
     LastMemberNo INTEGER NOT NULL DEFAULT 0 CHECK (LastMemberNo BETWEEN 0 AND 46655),
     UpdatedAt TEXT NOT NULL,
     CompletedAt TEXT,
-    CollectionCycle INTEGER NOT NULL DEFAULT 1 CHECK (CollectionCycle > 0),
     ShareStatus TEXT NOT NULL DEFAULT 'draft' CHECK (ShareStatus IN ('draft', 'on', 'off')),
     UNIQUE (AccountId, CreateKey)
 ) STRICT;
@@ -126,7 +125,6 @@ CREATE TABLE IF NOT EXISTS PaymentRequests (
     Bank TEXT NOT NULL CHECK (Bank = 'TPBank'),
     AccountNumber TEXT NOT NULL CHECK (length(AccountNumber) BETWEEN 6 AND 20 AND AccountNumber NOT GLOB '*[^0-9]*'),
     BankAccountUuid TEXT NOT NULL,
-    CollectionCycle INTEGER NOT NULL CHECK (CollectionCycle > 0),
     Beneficiary TEXT NOT NULL CHECK (length(Beneficiary) BETWEEN 1 AND 60),
     IssuedAt TEXT NOT NULL,
     ClosedAt TEXT,

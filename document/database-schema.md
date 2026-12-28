@@ -4,7 +4,7 @@
 
 ## Database setup and conventions
 
-- The default file is `src/Campuchia/App_Data/campuchia.db` when running locally. Set `DataDirectory` to place the file in another directory. Startup applies the embedded schema in a transaction and enables foreign keys on every connection. Development and tests assume the latest schema. [Database rules](../AGENTS.md#database)
+- The default file is `src/Campuchia/App_Data/campuchia.db` when running locally. Set `DataDirectory` to place the file in another directory. Startup applies the embedded schema in a transaction and enables foreign keys on every connection. Existing production databases use versioned SQL upgrades. [Migration instructions](../scripts/migrations/README.md)
 - All implemented tables use SQLite `STRICT` typing. Columns marked nullable below permit SQL `NULL`. UTC timestamps use ISO 8601 text with milliseconds except for the integer Unix seconds in receiving checks and probes. `EventDate` is a calendar date in `YYYY-MM-DD` format.
 - All monetary columns are named `Amount` and represent whole VND. `Expenses.Amount` uses `REAL` with a whole-number check. `PaymentEntries.Amount` and signed `MemberDues.Amount` use `INTEGER`. The amounts are numeric and the database has no currency column.
 
@@ -69,13 +69,13 @@ Revocable server-side sessions for signed-in hosts. Sign-out deletes the session
 
 ## Receiving settings
 
-[Receiving verification](solution.md#receiving-verification) uses four tables. Keep account numbers as digit strings and credentials as protected binary values. Diagnostic writes never settle an event.
+[Receiving verification](solution.md#receiving-verification) uses four tables. In each, `AccountId` is INTEGER and `Environment` is TEXT. Profile foreign keys use both columns. Keep account numbers as digit strings and credentials as protected binary values. Diagnostic writes never settle an event.
 
 | Table | Columns and keys | Rules |
 | --- | --- | --- |
 | `ReceivingSettings` | `AccountId` INTEGER primary key referencing `Accounts`, `Environment` TEXT, `Revision` and `DestinationVersion` INTEGER, `UpdatedAt` TEXT. | One active `test` or `live` selection per owner. Revision is positive. Destination version starts at zero and advances on a change to recipient or environment. |
-| `ReceivingProfiles` | Primary key `(AccountId, Environment)`, owner foreign key to `Accounts`. Nullable TEXT `Beneficiary`, `AccountNumber` and nullable BLOB `ApiToken`, `WebhookSecret`. | Separate profile per owner and environment. Beneficiary and number must both be supplied or both absent. Account numbers have 6–20 digits. |
-| `ReceivingChecks` | Primary key `(AccountId, Environment, Kind)`, profile foreign key, INTEGER `Revision`, TEXT `AttemptId` and `State`, nullable TEXT `Reason`, `Evidence`, `Target` and nullable INTEGER `ConfirmedBy` referencing `Accounts`. INTEGER `StartedAt`, `Deadline` and nullable `FinishedAt`. | One current recipient, API or webhook check. State is `pending`, `awaiting_confirmation`, `passed`, `failed` or `expired`. |
+| `ReceivingProfiles` | Primary key `(AccountId, Environment)`, owner foreign key to `Accounts`. Nullable TEXT `Beneficiary`, `AccountNumber`, `BankAccountUuid` and nullable BLOB `ApiToken`, `WebhookSecret`. | One profile per owner and environment (`test` or `live`). New requests require the verified SePay account UUID. The app clears it on a destination change. Beneficiary and number must both be supplied or both absent. Account numbers have 6–20 digits. |
+| `ReceivingChecks` | Primary key `(AccountId, Environment, Kind)`, profile foreign key, INTEGER `Revision`, TEXT `Kind`, `AttemptId` and `State`, nullable TEXT `Reason`, `Evidence`, `Target` and nullable INTEGER `ConfirmedBy` referencing `Accounts`. INTEGER `StartedAt`, `Deadline` and nullable `FinishedAt`. | One current check per kind (`recipient`, `api` or `webhook`). State is `pending`, `awaiting_confirmation`, `passed`, `failed` or `expired`. |
 | `WebhookProbes` | TEXT `AttemptId` primary key and unique `Code`. Profile foreign key `(AccountId, Environment)`. INTEGER `Revision`, `Deadline`, nullable INTEGER `SePayId` and `ReceivedAt`. | Retain probe codes. UNIQUE `(Environment, SePayId)` prevents one delivery passing multiple checks. |
 
 ## Events
@@ -90,12 +90,13 @@ One saved bill. `AccountId` scopes owner operations. `EventCode` identifies the 
 | `Title` | TEXT | Nonblank event name. |
 | `EventDate` | TEXT | Date selected by the host. |
 | `CreateKey` | TEXT | Client-generated identifier for retrying event creation. Unique per account. |
-| `Revision` | INTEGER | Current version for checking stale writes. Starts at 1 and increases on each saved edit, confirmation, or reversal. |
+| `Revision` | INTEGER | Current version for checking stale writes. Minimum and default 1. Increases on edits, payments, reversals, completion and reopening. |
 | `LastMemberNo` | INTEGER | Last allocated member number, from 0 to 46,655. Starts at 0 and grows as friends join. |
-| `UpdatedAt` | TEXT | Server timestamp of the latest saved bill edit or payment change, initialized when the event is created. |
+| `UpdatedAt` | TEXT | Server time of creation or the latest bill, payment or lifecycle change. |
+| `CompletedAt` | TEXT, nullable | UTC time of manual or automatic completion. Null while running. Reopening clears it. |
 | `ShareStatus` | TEXT | `draft`, `on`, or `off`. Defaults to `draft`. Only `on` allows public reads. Changing sharing leaves the bill revision and update time intact. |
 
-The `EventsByAccountDate` index supports listing an account's events by date. [Event store](../src/Campuchia/Features/Events/Events.cs)
+The `EventsByAccountDate` index on `(AccountId, EventDate DESC)` supports listing an account's events by date. [Event store](../src/Campuchia/Features/Events/Events.cs)
 
 ## Members
 
@@ -109,7 +110,7 @@ The event's roster. The application creates the host as member number 0 and rend
 | `DisplayName` | TEXT | Member name, with a database check of 1–48 characters after trimming. |
 | `Archived` | INTEGER | `0` for active and `1` for archived. Defaults to `0`. The host cannot be archived. |
 
-The unique `MembersByEventAndId` index lets the payment table enforce that its member belongs to its event. The application checks active names for uniqueness within an event.
+The unique `MembersByEventAndId` index on `(EventId, MemberId)` backs the composite foreign keys from `PaymentRequests`, `PaymentEntries` and `MemberDues`. The application checks active names for uniqueness within an event.
 
 ## Expenses
 
@@ -118,7 +119,7 @@ The expenses paid by the event host. Who shares each expense is stored in `Expen
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
 | `ExpenseId` | INTEGER | Auto-incrementing primary key. |
-| `EventId` | INTEGER | Foreign key to the event. The `ExpensesByEvent` index supports loading its expenses. |
+| `EventId` | INTEGER | Foreign key to the event. The `ExpensesByEvent` index on `EventId` supports loading its expenses. |
 | `Label` | TEXT | Expense description, with a database check of 1–60 characters after trimming. |
 | `Amount` | REAL | Positive whole VND from 1 to 999,999,999,999. The database checks that the value has no fractional part. |
 
@@ -143,7 +144,7 @@ Each row represents one signed obligation or adjustment for one friend. A friend
 | `EventId` | INTEGER | Foreign key to the event. |
 | `MemberId` | INTEGER | Composite foreign key with `EventId` to `Members`. The server excludes the host. |
 | `ExpenseId` | INTEGER | Required positive ID of the expense that generated this due or adjustment. |
-| `Amount` | INTEGER | Signed whole VND. Positive means the friend owes money. Negative means the host owes money. Exclude zero. |
+| `Amount` | INTEGER | Signed whole VND. Positive means the friend owes money. Negative means the host owes money. Magnitude must be between 1 and 9,007,199,254,740,991. |
 | `CreatedAt` | TEXT | Server time when this due was issued. |
 | `SupersededAt` | TEXT, nullable | Server time when a changed calculation retired an open line. |
 | `PaymentEntryId` | INTEGER, nullable | Composite foreign key with `EventId` and `MemberId` to the confirmation in `PaymentEntries`. Many lines may reference the same confirmation. |
@@ -164,24 +165,25 @@ The app physically deletes expenses. Validate the source expense against the own
 
 ## PaymentEntries
 
-Private history for incoming payments and outgoing refunds recorded by the owner. The application appends a separate reversal if the owner corrects a mistaken entry.
+Private history of manual payments, refunds and automatic SePay credits. The application appends a separate reversal if the owner corrects a mistaken entry.
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
 | `EntryId` | INTEGER | Positive auto-incrementing primary key. |
 | `EventId` | INTEGER | Foreign key to the event whose balance changes. |
 | `MemberId` | INTEGER | Member receiving payment credit. A composite foreign key with `EventId` enforces membership in the event. |
-| `ActorAccountId` | INTEGER | Foreign key to the account that recorded the action. |
-| `ActionId` | TEXT | Unique server-generated UUID shared with journal rows for this confirmation or reversal. Each new reversal has its own UUID. |
+| `ActorAccountId` | INTEGER, nullable | Foreign key to `Accounts`. Required for manual actions and null for SePay. |
+| `ActionId` | TEXT | Unique 36-character server-generated UUID shared with journal rows for this confirmation or reversal. Each new reversal has its own UUID. |
 | `Amount` | INTEGER | Signed whole VND amount with a nonzero magnitude up to 9,007,199,254,740,991. Incoming payments are positive and refunds are negative. A reversal copies the signed original amount. |
-| `Method` | TEXT | `cash` or `verified_bank`. A reversal copies the original method. |
-| `PaidAt` | TEXT | Transfer time supplied by the host for the payment or refund. A reversal copies the original transfer time. |
-| `Reference` | TEXT, nullable | Optional verified bank reference of 1–60 characters, stored as text to preserve leading zeros. |
-| `Reason` | TEXT | Required private reason. The limit is 280 characters for confirmations and 180 for reversals. |
+| `Method` | TEXT | `cash`, `verified_bank` or `sepay`. Manual reversals copy the original method. The app rejects reversals of SePay credits. |
+| `PaidAt` | TEXT | Host-supplied time for manual entries or bank booking time for SePay. A reversal copies the original transfer time. |
+| `Reference` | TEXT, nullable | Allowed only for `verified_bank`. Optional bank reference of 1–60 characters, stored as text to preserve leading zeros. |
+| `Reason` | TEXT | After trimming, 1–280 characters for original entries or 1–180 for reversals. |
 | `RecordedAt` | TEXT | Server time when this action was recorded. For a reversal, this is when the reversal was recorded. |
-| `ReversesEntryId` | INTEGER, nullable | Empty for original payments and refunds. For a reversal, links to an original entry in the same event and for the same member. Uniqueness permits one reversal per original. |
+| `ReversesEntryId` | INTEGER, nullable | Empty for original payments and refunds. For a reversal, links to an original entry in the same event and for the same member. Must be smaller than `EntryId`. Uniqueness permits one reversal per original. |
+| `RequestId` | INTEGER, nullable | Unique. Composite foreign key with `EventId` and `MemberId` to `PaymentRequests`. Only positive original payments may link a request. Required for SePay, optional for manual payments. |
 
-The `PaymentEntriesByEvent` index supports reading history newest first by entry ID. The unique key on `(EventId, MemberId, EntryId)` backs the reversal's composite foreign key. Net repayments sum signed original entries with no linked reversal. At zero balance, the last effective entry by ID determines the paid or refunded status. [Payment writes and history](../src/Campuchia/Features/Events/Payments/Events.Payments.cs) · [Settlement calculation](../src/Campuchia/Features/Events/Sharing/FriendView.cs)
+The `PaymentEntriesByEvent` index on `(EventId, EntryId DESC)` supports reading history newest first by entry ID. The unique key on `(EventId, MemberId, EntryId)` backs the composite foreign keys for reversals and due allocations. A manual payment links the open request if one exists. Reversing it preserves that link. Net repayments sum signed original entries with no linked reversal. At zero balance, the last effective entry by ID determines the paid or refunded status. [Payment writes and history](../src/Campuchia/Features/Events/Payments/Events.Payments.cs) · [Settlement calculation](../src/Campuchia/Features/Events/Sharing/FriendView.cs)
 
 ### Retry identity
 
@@ -194,7 +196,7 @@ Each of the four journals mirrors its source table's identifiers and fields. Sto
 | Common column | SQLite type | Purpose |
 | --- | --- | --- |
 | `JournalId` | INTEGER | Positive primary key. The writer assigns values in order across all four journals. |
-| `ActionId` | TEXT | Required random UUID, generated once per business operation. Reuse across all journal tables and rows touched by the same operation. |
+| `ActionId` | TEXT | Required 36-character random UUID, generated once per business operation. Reuse across all journal tables and rows touched by the same operation. |
 | `JournalDateTime` | TEXT | Required UTC time read separately when inserting this particular row. Store milliseconds, including when several readings happen to match. |
 | `JournalActionType` | TEXT | Required. Restrict to `Add`, `Update` and `Delete`. Describes this row's change within the operation. |
 
@@ -267,31 +269,26 @@ Each row records one [payment request](solution.md#request-identity) for both di
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
-| `RequestId` | INTEGER | Primary key. Retain all issued rows. |
+| `RequestId` | INTEGER | Primary key. The unique key `(EventId, MemberId, RequestId)` backs the foreign key from `PaymentEntries`. Retain all issued rows. |
 | `EventId`, `MemberId` | INTEGER | Required composite foreign key to `Members(EventId, MemberId)`. The application excludes the host. |
 | `Version` | INTEGER | 1–1,295, encoded as two base-36 digits from `01` to `ZZ`. UNIQUE `(EventId, MemberId, Version)`. |
 | `Reference` | TEXT | Globally unique 12-character uppercase ASCII alphanumeric message beginning with `CPC`, with nonzero member and version segments. The application composes the event, member and version, for example `CPCTAP100101`. |
 | `Amount` | INTEGER | Exact outstanding whole VND from 1 to 9,999,999,999,999. |
 | `Environment`, `DestinationVersion` | TEXT, INTEGER | `test` or `live` and a positive version of the verified destination at issuance. |
 | `Bank`, `AccountNumber`, `Beneficiary` | TEXT | Immutable snapshot of `TPBank`, 6–20 digits preserving leading zeros and a name of 1–60 characters. |
+| `BankAccountUuid` | TEXT | Verified SePay account identifier at issuance. |
 | `IssuedAt` | TEXT | UTC issuance timestamp. |
-| `ClosedAt`, `CloseReason` | TEXT, nullable pair | Both null while open. Close once with a UTC time and `paid`, `balance_changed`, `member_removed`, `destination_changed` or `review`. |
+| `ClosedAt`, `CloseReason` | TEXT, nullable pair | Both null while open. Close once with a UTC time and `paid`, `balance_changed`, `member_removed`, `destination_changed` or `review`. The schema also accepts the historical `event_done` reason. |
 
 The unique partial index `OpenPaymentRequest` covers `(EventId, MemberId) WHERE ClosedAt IS NULL`. Allocate the next version under the writer lock using the greatest stored version. Never wrap or reuse a reference. Changing the debt, removing a member or changing the destination retires affected requests within the corresponding write. Sharing off or temporary verification loss only hides eligible requests. No image bytes or credentials are stored here. [QR lifecycle](../src/Campuchia/Features/Events/Payments/Events.PaymentQr.cs)
 
 ## Lifecycle and bank settlement
 
-The following fields connect [event state](solution.md#three-independent-states), requests and payments.
-
 ### Event lifecycle and request identity
 
-| Table | Definition | Invariant |
-| --- | --- | --- |
-| `Events` | Nullable UTC TEXT `CompletedAt` and positive INTEGER `CollectionCycle` default 1. Null completion time means running. Increment the cycle only on reopen. | Only an owner command sets or clears `CompletedAt`. Keep `ShareStatus` independent. Closing or reopening increments `Revision` and changes `UpdatedAt`. No due, payment or review determines completion. |
-| `ReceivingProfiles` | Nullable TEXT `BankAccountUuid` from the verified SePay account. | Clear on destination change. Require a verified UUID before issuing new requests. |
-| `PaymentRequests` | Required TEXT `BankAccountUuid` and positive INTEGER `CollectionCycle` to the snapshot. Closure reasons include `event_done`. UNIQUE `(EventId, MemberId, RequestId)`. | Closing an event retires all its open requests in the same transaction. Reopening never clears `ClosedAt`. An unpaid member needs a fresh version on next open. |
-| `PaymentEntries` | Nullable UNIQUE INTEGER `RequestId` and a composite foreign key `(EventId, MemberId, RequestId)` to `PaymentRequests`. | A positive settlement closes at most one issued request. Set the link for an automatic payment or a manual payment closing an issued request. No request is required for ordinary manual settlement. Refunds and reversals leave it null. Never reuse the original link after reversal. |
-| `PaymentEntries` | `ActorAccountId` is null for `sepay` and required for manual methods. | Require system entries to be positive, request-linked, unreversed originals with a system reason, null actor and null manual reference. Keep the existing action UUID, journal and payment time rules. Reject manual reversal of a system payment. |
+The host can complete an event with outstanding dues. The last incoming payment sets `CompletedAt` in the same transaction when no dues, refunds or payment reviews remain. Setting `CompletedAt` pauses settlement, QR offers and bank reconciliation for the event. Reopening clears `CompletedAt`. The same open reference becomes usable again if the request still matches the member's outstanding amount and the receiving account. Balance or receiving account changes retire affected requests under the normal rules, including receiving account changes made while the event is completed. Reopening preserves existing closure reasons. Migration 0001 restores eligible latest requests retired by the current completion so they can resume on reopen. Other historical `event_done` rows keep their closure reason. [Event lifecycle](../src/Campuchia/Features/Events/Events.Lifecycle.cs) · [QR lifecycle](../src/Campuchia/Features/Events/Payments/Events.PaymentQr.cs)
+
+Bank matching applies the usual amount, destination and booking-time checks to transfers observed after reopening, including a transfer booked during the pause and delivered again. Reconciliation can recover transfers within its regular scan window. [Bank matching](../src/Campuchia/Features/Events/Payments/Events.BankPayments.cs) · [Reconciliation](../src/Campuchia/Features/Receiving/SePay/Reconciliation.cs)
 
 ### BankReceipts
 
@@ -303,7 +300,7 @@ One private source record for an automatic settlement or the first actionable ex
 | `RequestId` | INTEGER | Required unique foreign key to `PaymentRequests`. The request identifies the event, member, owner and immutable destination. |
 | `Environment` | TEXT | `test` or `live`, matching the issued request. |
 | `WebhookTransactionId` | INTEGER, nullable | Positive transaction ID from a signed webhook. Unique with `Environment`. |
-| `ApiTransactionId` | TEXT, nullable | Canonical transaction UUID from the transaction API. Unique with `Environment`. Exactly one of the two provider IDs is populated. Keep the first accepted source. |
+| `ApiTransactionId` | TEXT, nullable | 36-character transaction UUID from the transaction API. Unique with `Environment`. Exactly one of the two provider IDs is populated. Keep the first accepted source. |
 | `Amount` | INTEGER | Positive whole VND actually reported. A credit requires the exact positive sum of open dues. |
 | `PaidAt`, `ReceivedAt` | TEXT | UTC bank booking time and server observation time. |
 | `ReferenceCode` | TEXT, nullable | Private bank reference. Never a uniqueness key. |
@@ -319,17 +316,23 @@ Persist one row per attempted check for a configured owner and the selected rece
 | Column | SQLite type | Purpose |
 | --- | --- | --- |
 | `RunId` | INTEGER | Primary key. |
-| `AccountId`, `Environment` | INTEGER, TEXT | Composite foreign key to `ReceivingProfiles`. Scope by owner and environment. |
+| `AccountId`, `Environment` | INTEGER, TEXT | Composite foreign key to `ReceivingProfiles`. Environment must be `test` or `live`. |
 | `BankAccountUuid` | TEXT, nullable | Snapshot of the account being scanned. Required for a scan. May be absent for an unconfigured skip. |
 | `Trigger` | TEXT | `startup`, `scheduled`, `retry` or `verified`. |
 | `StartedAt`, `CompletedAt` | TEXT, second nullable | UTC start and terminal time. Only `running` has no completion time. |
 | `PeriodFrom`, `PeriodTo` | TEXT, nullable pair | Actual inclusive UTC query interval. Null for no query. For a scan, require `PeriodFrom ≤ PeriodTo` and duration at most `LookbackHours`. |
-| `LookbackHours` | INTEGER | Positive configured hard limit captured for this run. Default 24. |
-| `Truncated` | INTEGER | 0 or 1. Set when the requested history extends beyond the limit. No later automatic backfill. |
+| `LookbackHours` | INTEGER | Positive configured hard limit captured for this run. The application supplies 48 when unconfigured. SQL requires an explicit value. |
+| `Truncated` | INTEGER | 0 or 1, default 0. Set when the requested history extends beyond the limit. No later automatic backfill. |
 | `Status` | TEXT | `running`, `succeeded`, `failed`, `interrupted` or `skipped`. |
-| `TransactionsRetrieved`, `PaymentsConfirmed`, `ReviewsCreated`, `TransactionsIgnored` | INTEGER | Nonnegative counters defaulting to zero. Count processed API observations, including repeated rows. A successful run reconciles the first count to the sum of the other three. |
+| `TransactionsRetrieved`, `PaymentsConfirmed`, `ReviewsCreated`, `TransactionsIgnored` | INTEGER | Nonnegative counters defaulting to zero. Count processed API observations, including repeated rows. A check requires the first count to equal the sum of the other three in every state. |
 | `FailureReason` | TEXT, nullable | Safe reason code for failure, interruption or skip. No payloads or account details. |
 
-Index `(AccountId, Environment, BankAccountUuid, Status, PeriodTo DESC)` for the latest successful end time. Enforce one running scan per profile with a unique partial index on `(AccountId, Environment) WHERE Status='running'`. The single application instance marks unfinished runs interrupted on restart. Retain completed runs. Derive the start of any skipped history from the prior successful end or earliest relevant issuance, and the actual `PeriodFrom`. Update counters with each processed outcome in the same transaction, then mark success only after every page has committed. A capped success covers only its recorded interval. Skips and failures never move the checkpoint.
+The `ReconciliationCheckpoint` index on `(AccountId, Environment, BankAccountUuid, Status, PeriodTo DESC)` supports finding the latest successful end time. The unique partial index `RunningReconciliation` enforces one running scan per profile on `(AccountId, Environment) WHERE Status='running'`. The single application instance marks unfinished runs interrupted on restart. Retain completed runs. Derive the start of any skipped history from the prior successful end or earliest relevant issuance, and the actual `PeriodFrom`. Update counters with each processed outcome in the same transaction, then mark success only after every page has committed. A capped success covers only its recorded interval. Skips and failures never move the checkpoint.
 
 [Automatic recovery rules](solution.md#reconciliation)
+
+### Retention
+
+Reconciliation records scheduled attempts, including skips, plus startup, verification and retry attempts. If growth warrants pruning, retain active runs, the latest successful checkpoint per owner, environment and bank account UUID, and all runs referenced by `BankReceipts.RunId`.
+
+`WebhookProbes` grow with webhook verification attempts and have no automatic pruning. Before expiring probes, preserve rows needed by active checks and the successful transaction IDs used for webhook deduplication. Sign-in deletes expired `HostSessions`, and sign-out deletes the current session. Keep event journals and payment records together if event-level archival is introduced.

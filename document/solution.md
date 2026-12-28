@@ -35,10 +35,8 @@ Register management routes on the host group so authorization and POST antiforge
 | State | What changes it |
 | --- | --- |
 | Sharing | `draft → on ↔ off` checks the expected sharing state separately from the bill revision. Switching off blocks public reads while preserving issued requests. |
-| Lifecycle | Complete closes open requests as `event_done`. Reopen increments the collection cycle. Earlier-cycle transfers cannot settle new dues. Each transition advances the revision. A repeat of the current state is safe. |
+| Lifecycle | Completion pauses settlement, QR offers and bank reconciliation. Reopening resumes collection with existing open references when the outstanding amount and receiving account still match. An incoming payment that clears the last due completes the event in the same transaction when no refunds or reviews remain. The payment and automatic completion share one revision increment. Each explicit lifecycle transition advances the revision. A repeat of the current state is safe. |
 | Balance | Expense changes, payments, refunds and reversals affect amounts. A hold blocks settlement for that person and survives edits and reopening. Completion never writes a waiver or payment. |
-
-See the [completed-event API gap](#completed-event-writes) before changing settlement rules.
 
 ## Ledger and history
 
@@ -52,7 +50,7 @@ Manual commands submit the reviewed due IDs and a positive magnitude. The endpoi
 
 ## Sharing and payment requests
 
-The public projection includes active members and former members with settlement facts. It orders rows by member code and gives review status priority over refund, due and settled states. Private reasons, provider identifiers, credentials and bank evidence stay out of the projection. Each friend’s details show all issued CPC references for that event, newest first across collection cycles, or “Chưa có” before first issuance. Closed references appear in gray, including paid and replaced requests. Full recipient details belong in the payment view.
+The public projection includes active members and former members with settlement facts. It orders rows by member code and gives review status priority over refund, due and settled states. Private reasons, provider identifiers, credentials and bank evidence stay out of the projection. Each friend’s details show all issued CPC references for that event, newest first, or “Chưa có” before first issuance. Closed and paused references appear in gray. Full recipient details belong in the payment view.
 
 Check sharing and payment readiness on each page, data, stream and QR request. Unknown, private, disabled and temporarily blocked events return 404. Public responses disable caching, indexing and referrer forwarding. The host preview can fall back to a private breakdown. Revoking access cannot recall downloaded images.
 
@@ -63,7 +61,7 @@ The [browser](../src/Campuchia/wwwroot) treats server-sent events as refresh sig
 `CPCTAP100201` means `CPC` + event `TAP1` + member `002` + version `01`. The two base-36 version digits advance per event and member up to `ZZ`. Never wrap. Two friends can owe the same amount and one friend can owe the same amount again later. The issued reference distinguishes all three requests.
 
 - Publish only when all payable friends have eligible offers. The QR ceiling is 9,999,999,999,999 VND. An exhausted version or unsupported amount blocks public collection. Manual settlement remains available. Completed events and groups with nobody payable bypass this gate.
-- Publishing issues requests. A shared GET can also write missing replacements after rechecking under a writer lock. This makes a displayed reference usable for a direct transfer before anyone opens the image. A unique partial index allows one open request per member and event. Preserve unchanged offers. Retire affected ones on balance or destination changes, removal, payment, review or completion.
+- Publishing issues requests. A shared GET can also write missing replacements after rechecking under a writer lock. This makes a displayed reference usable for a direct transfer before anyone opens the image. A unique partial index allows one open request per member and event. Preserve unchanged offers. Retire affected ones on balance or destination changes, removal, payment or review.
 - The QR key identifies a reference, amount and destination version. Recheck the current offer on open, status, image and download, including after rendering a PNG. A stale offer on an accessible bill returns 409. The client cannot choose the amount or destination. [QR handlers](../src/Campuchia/Features/Events/Payments/Events.PaymentQr.cs)
 - [VietQR](../src/Campuchia/Features/Events/Payments/VietQr.cs) renders locally with QRCoder so account details stay off third-party image services. The payload uses TPBank BIN `970423`, account transfer `QRIBFTTA`, VND `704`, exact amount, reference and checksum. Preserve leading zeros. Test downloads embed the warning. The settings sample is a non-payable text QR.
 
@@ -88,17 +86,21 @@ A destination or environment change invalidates verification and retires request
 Both sources use [ApplyBankPayment](../src/Campuchia/Features/Events/Payments/Events.BankPayments.cs) inside a write transaction.
 
 1. Require a positive incoming TPBank transfer to the current account and environment, without a virtual subaccount. Interpret booking time as UTC+7 and reject transfers predating issuance at second precision.
-2. Find exactly one eligible issued reference contained in the memo. The extracted SePay code alone cannot identify a payment. Match the active member, linked bank UUID and running event’s current cycle. Previously published events with sharing off still qualify.
+2. Find exactly one eligible issued reference contained in the memo. The extracted SePay code alone cannot identify a payment. Require a running event and match the active member and linked bank UUID. Transfers observed after reopening follow the ordinary matching rules, including transfers booked during the pause and delivered again. Previously published events with sharing off still qualify.
 3. Reload the member’s open dues. Ignore cleared or held balances and amounts above either the request or current dues. A qualifying request closed for a balance or destination change yields a `retired` hold. A short payment on an open request yields `underpaid`. Both preserve the receipt without allocating dues and close affected offers.
 4. For an exact current match, insert the receipt, conditionally close the request, append a system payment, allocate all open dues and update the event atomically. Notify after commit. Webhook IDs are numeric and API IDs are UUIDs. Unique source IDs handle retries. Request closure, unique payment linkage and current dues prevent cross-source double credit even when IDs differ.
 
 ## Reconciliation
 
-The [worker](../src/Campuchia/Features/Receiving/SePay/Reconciliation.cs) runs at startup, on verification signals and every 15 minutes. It can recover missed callbacks while browsers are closed. It needs current API access, a readable token, an account UUID and eligible requests. Delivery verification can be unavailable during recovery.
+The [worker](../src/Campuchia/Features/Receiving/SePay/Reconciliation.cs) runs at startup, on verification signals and on a schedule. `SePay:ReconciliationIntervalMinutes` defaults to 480 (8 hours). It can recover missed callbacks while browsers are closed. It needs current API access, a readable token, an account UUID and eligible requests. Delivery verification can be unavailable during recovery.
 
-- Scan from the latest of the hard cutoff, earliest relevant issuance and the last successful end minus 15 minutes. Without a checkpoint start at the eligible issuance, bounded by the cutoff. The overlap tolerates delayed records. `SePay:ReconciliationLookbackHours` defaults to 24. Older gaps require manual verification.
+- Scan from the latest of the hard cutoff, earliest relevant issuance and the last successful end minus 15 minutes. Without a checkpoint start at the eligible issuance, bounded by the cutoff. The overlap tolerates delayed records. `SePay:ReconciliationLookbackHours` defaults to 48. Older gaps require manual verification.
 - Query incoming transactions in ascending bank time, 100 per page. Validate pagination, time window and account. Recheck the profile before each commit and at completion. Record counters with each row. A page failure leaves prior commits intact.
 - Only a successful run advances the checkpoint, including an empty success. A retry safely replays prior rows. Honor a future `Retry-After` or retry transient scan failures after 60–75 seconds. Startup marks abandoned runs interrupted. Inspect `ReconciliationRuns` for truncation, skipped work, failures and counts.
+
+### Future retention
+
+At the default interval, a configured profile adds about 1,095 scheduled run rows per year, plus startup, verification and retry runs. Monitor actual growth before adding pruning. If needed, expire older diagnostic runs while retaining active runs, the latest successful checkpoint per receiving account and any run linked from a bank receipt. `WebhookProbes` accumulate with verification attempts. Future cleanup must preserve active checks and account for successful probe IDs used to deduplicate webhook deliveries. Expired `HostSessions` are removed on sign-in. [Schema retention notes](database-schema.md#retention)
 
 ## Verification and operations
 
@@ -109,12 +111,6 @@ Check mobile Vietnamese layouts at 360 px with long names, keyboard navigation a
 ## Known issues and technical debt
 
 Record new findings here with their impact, evidence and next action. Remove resolved items once the fix is verified and update the relevant design rule.
-
-### Completed-event writes
-
-**Bug identified by code review.** The editor blocks financial changes after completion. The server checks completion for reversals but the shared `Settle` method omits that check. A host request submitted from a stale tab could still record a payment or refund against eligible open dues after completion. This path has yet to be reproduced over HTTP. [Manual writes](../src/Campuchia/Features/Events/Payments/Events.Payments.cs)
-
-Guard new settlements inside the write transaction. Test both payment and refund POSTs with completion winning the race. Verify that rejected writes leave dues, history and revision intact, exact retries of earlier successes remain safe and reopening permits valid writes.
 
 ### Product and design limitations
 

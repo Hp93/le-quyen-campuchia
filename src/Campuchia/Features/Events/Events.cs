@@ -21,7 +21,6 @@ public sealed record Draft(long Id, string Title, string Date, string Code, long
     string ShareStatus, string UpdatedAt)
 {
     public string? CompletedAt { get; init; }
-    public long CollectionCycle { get; init; }
     public FriendView? View { get; init; }
     public OwnerDue[] OpenDues { get; init; } = [];
     public bool RequiresCorrectionPreview { get; init; }
@@ -364,7 +363,7 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
                 {
                     PaymentReference = history.FirstOrDefault().Reference,
                     PaymentReferences = history.Select(row => row.Reference).ToArray(),
-                    HasOpenRequest = history.FirstOrDefault().Open
+                    HasOpenRequest = draft.CompletedAt is null && history.FirstOrDefault().Open
                 };
             }).ToArray()
         };
@@ -394,10 +393,10 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
     private static Draft? Load(SqliteTransaction tx, long? account, long id)
     {
         var info = tx.Query("""
-            SELECT Title, EventDate, EventCode, Revision, ShareStatus, UpdatedAt, CompletedAt, CollectionCycle FROM Events
+            SELECT Title, EventDate, EventCode, Revision, ShareStatus, UpdatedAt, CompletedAt FROM Events
             WHERE EventId = @p0 AND (@p1 IS NULL OR AccountId = @p1)
             """, r => new { Title = r.GetString(0), Date = r.GetString(1), Code = r.GetString(2), Revision = r.GetInt64(3),
-                ShareStatus = r.GetString(4), UpdatedAt = r.GetString(5), CompletedAt = r.IsDBNull(6) ? null : r.GetString(6), Cycle = r.GetInt64(7) }, id, (object?)account ?? DBNull.Value).SingleOrDefault();
+                ShareStatus = r.GetString(4), UpdatedAt = r.GetString(5), CompletedAt = r.IsDBNull(6) ? null : r.GetString(6) }, id, (object?)account ?? DBNull.Value).SingleOrDefault();
 
         if (info is null)
             return null;
@@ -425,7 +424,7 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         return new Draft(id, info.Title, info.Date, info.Code, info.Revision, bill, result, info.ShareStatus, info.UpdatedAt)
         {
-            CompletedAt = info.CompletedAt, CollectionCycle = info.Cycle
+            CompletedAt = info.CompletedAt
         };
     }
 
