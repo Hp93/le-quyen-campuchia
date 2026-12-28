@@ -330,7 +330,19 @@ tbody tr:hover { background: #fafaff; }
   .friend-qr { inset-inline-end: 30px; top: 39px; padding-inline: 8px; }
 }
 .payment-qr .qr-amount { text-align: center; color: var(--purple); font-size: 1.6rem; font-weight: 800; margin: 0; }
-.payment-qr { --qr-padding: clamp(14px, 4vw, 24px); overflow-wrap: anywhere; }
+.payment-qr { --qr-padding: clamp(14px, 4vw, 24px); overflow: hidden; overflow-wrap: anywhere; }
+.payment-qr .qr-scroll { max-height: calc(90dvh - 2px); overflow-y: auto; overscroll-behavior: contain; }
+.payment-qr .qr-scroll-track { display: none; }
+@media (pointer: coarse), (max-width: 600px) {
+  .payment-qr .qr-scroll { scrollbar-width: none; }
+  .payment-qr .qr-scroll::-webkit-scrollbar { display: none; }
+  .payment-qr .qr-scroll-track {
+    display: block; position: absolute; inset-block: 12px; inset-inline-end: 5px;
+    width: 4px; border-radius: 8px; background: var(--line); pointer-events: none; visibility: hidden;
+  }
+  .payment-qr .qr-scroll-track.is-visible { visibility: visible; }
+  .payment-qr .qr-scroll-track > div { border-radius: inherit; background: var(--muted); }
+}
 .payment-qr .qr-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px var(--qr-padding); }
 .payment-qr .qr-header h2 { margin: 5px 0; }
 .payment-qr .qr-close { display: grid; place-items: center; flex: 0 0 40px; min-height: 40px; padding: 0; }
@@ -339,6 +351,10 @@ tbody tr:hover { background: #fafaff; }
 .payment-qr .qr-summary { gap: 6px; }
 .payment-qr .qr-details:empty { display: none; }
 .payment-qr .qr-footer { margin: 0; padding: 12px var(--qr-padding); border-top: 1px solid var(--line); }
+.payment-qr .qr-download {
+  min-height: 44px; padding: 8px 12px; border: 1px solid #dedfeb; border-radius: 12px;
+  font-size: 14px; font-weight: 600; text-decoration: none;
+}
 .payment-qr img { display: block; width: min(215px, 100%); height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; }
 .payment-qr .qr-fields { margin: 0; }
 .payment-qr .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px; }

@@ -23,19 +23,47 @@ export function paymentQr(renderBill) {
   const header = element("header", undefined, "qr-header");
   const body = element("div", undefined, "qr-body");
   const actions = element("footer", undefined, "qr-footer");
+  const scroll = element("div", undefined, "qr-scroll");
+  const content = element("div");
+  const track = element("div", undefined, "qr-scroll-track");
+  const thumb = element("div");
+  track.setAttribute("aria-hidden", "true");
+  track.append(thumb);
   const close = button("", () => dialog.close(), "quiet qr-close");
   close.setAttribute("aria-label", "Đóng");
   close.append(icon("close"));
   header.append(title, close);
   body.append(details, notice);
   actions.hidden = true;
-  dialog.append(header, body, actions);
+  content.append(header, body, actions);
+  scroll.append(content);
+  dialog.append(scroll, track);
   document.body.append(dialog);
+
+  function updateScrollbar() {
+    const overflow = scroll.scrollHeight - scroll.clientHeight;
+    const trackHeight = track.clientHeight;
+    track.classList.toggle("is-visible", overflow > 0 && trackHeight > 0);
+    if (overflow <= 0 || trackHeight === 0) return;
+    const thumbHeight = Math.min(trackHeight, Math.max(24, trackHeight * scroll.clientHeight / scroll.scrollHeight));
+    const progress = Math.max(0, Math.min(1, scroll.scrollTop / overflow));
+    thumb.style.height = thumbHeight + "px";
+    thumb.style.transform = `translateY(${progress * (trackHeight - thumbHeight)}px)`;
+  }
+
+  const resize = new ResizeObserver(updateScrollbar);
+  resize.observe(scroll);
+  resize.observe(content);
+  resize.observe(track);
+  scroll.addEventListener("scroll", updateScrollbar, { passive: true });
 
   let selection;
   let request;
   let imageUrl;
+  let downloadUrl;
   let timer;
+  const saveButton = button("Lưu ảnh", () => check("save"), "outline", "save");
+  const statusButton = button("Kiểm tra trạng thái", () => check("check"), "primary", "history");
 
   function setActions(...controls) {
     actions.replaceChildren(...controls);
@@ -47,6 +75,8 @@ export function paymentQr(renderBill) {
     setActions();
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = undefined;
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = undefined;
   }
 
   function invalidate() {
@@ -94,9 +124,49 @@ export function paymentQr(renderBill) {
     if (test) summary.append(element("p", "Thử nghiệm · Không chuyển tiền thật", "qr-warning"));
     summary.append(image);
     details.append(summary, fields);
-    setActions(button("Lưu ảnh", () => check("save"), "outline", "save"),
-      button("Kiểm tra trạng thái", () => check("check"), "primary", "history"));
+    setActions(saveButton, statusButton);
     showPending(checked);
+  }
+
+  async function saveImage(png, environment, isCurrent) {
+    const filename = environment === "test" ? "campuchia-thu-nghiem.png" : "campuchia.png";
+    const touch = matchMedia("(pointer: coarse)").matches;
+    const active = navigator.userActivation?.isActive !== false;
+    if (touch && active && navigator.share && navigator.canShare) {
+      const data = { files: [new File([png], filename, { type: "image/png" })] };
+      if (navigator.canShare(data)) {
+        try {
+          await navigator.share(data);
+          return;
+        } catch (error) {
+          if (error.name === "AbortError" || !isCurrent()) return;
+        }
+      }
+    }
+
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = URL.createObjectURL(png);
+    const link = element("a", "Tải ảnh PNG", "outline icon-label qr-download");
+    link.href = downloadUrl;
+    link.download = filename;
+    link.target = "_blank";
+    link.rel = "noopener";
+    if (!touch && active && "download" in link) {
+      link.hidden = true;
+      dialog.append(link);
+      link.click();
+      link.remove();
+      return;
+    }
+
+    link.prepend(icon("save"));
+    link.addEventListener("click", () => setTimeout(() => {
+      if (!link.isConnected) return;
+      link.replaceWith(saveButton);
+      saveButton.focus({ preventScroll: true });
+    }, 0), { once: true });
+    saveButton.replaceWith(link);
+    link.focus({ preventScroll: true });
   }
 
   async function check(action) {
@@ -179,12 +249,7 @@ export function paymentQr(renderBill) {
       const png = await response.blob();
       if (!isCurrent()) return;
       if (action === "save" && keepImage) {
-        const url = URL.createObjectURL(png);
-        const link = element("a");
-        link.href = url;
-        link.download = "campuchia-thu-nghiem.png";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        await saveImage(png, current.payment.environment, isCurrent);
       } else {
         clear();
         showPayment({ ...current.payment, name: member.name }, png, current.checked);
@@ -215,6 +280,7 @@ export function paymentQr(renderBill) {
     selection = { path, key: member.qrKey, code: member.code, amount: member.dueVnd, trigger, issued: false };
     title.textContent = "Thanh toán cho " + member.name;
     if (!dialog.open) dialog.showModal();
+    scroll.scrollTop = 0;
     close.focus();
     schedule();
     check("open");

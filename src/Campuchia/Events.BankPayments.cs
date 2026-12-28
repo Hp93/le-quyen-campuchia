@@ -1,11 +1,10 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace Campuchia;
 
 internal sealed record BankObservation(long? WebhookId, string? ApiId, string? Bank, string? Number, string? Direction,
-    long Amount, string? Code, string? Content, string? Reference, string? Date, bool VirtualAccount)
+    long Amount, string? Content, string? Reference, string? Date, bool VirtualAccount)
 {
     internal DateTimeOffset? BookingTime => DateTime.TryParseExact(Date, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
         DateTimeStyles.None, out var date) ? new DateTimeOffset(date, TimeSpan.FromHours(7)) : null;
@@ -20,24 +19,30 @@ public sealed partial class Events
     {
         if (payment.Direction != "in" || payment.VirtualAccount || payment.Amount <= 0 ||
             !string.Equals(payment.Bank, "TPBank", StringComparison.OrdinalIgnoreCase) ||
-            payment.BookingTime is not { } booked || !PaymentReference(payment))
+            payment.BookingTime is not { } booked || string.IsNullOrEmpty(payment.Content))
             return (BankDecision.Ignored, null);
 
-        var request = tx.Query("""
-            SELECT q.RequestId,q.EventId,q.MemberId,q.Amount,q.IssuedAt,q.CloseReason,q.DestinationVersion,q.BankAccountUuid
+        var matches = tx.Query("""
+            SELECT q.RequestId,q.EventId,q.MemberId,q.Amount,q.IssuedAt,q.CloseReason,q.DestinationVersion
             FROM PaymentRequests q JOIN Events e USING(EventId)
             JOIN Members m ON m.EventId=q.EventId AND m.MemberId=q.MemberId
             JOIN ReceivingSettings s ON s.AccountId=e.AccountId
             JOIN ReceivingProfiles p ON p.AccountId=s.AccountId AND p.Environment=s.Environment
-            WHERE q.Reference=@p0 AND e.AccountId=@p1 AND e.CompletedAt IS NULL AND e.ShareStatus<>'draft'
+            WHERE instr(@p0,q.Reference)>0 AND e.AccountId=@p1 AND e.CompletedAt IS NULL AND e.ShareStatus<>'draft'
                 AND e.CollectionCycle=q.CollectionCycle AND m.Archived=0 AND s.Environment=@p3 AND q.Environment=@p3
                 AND q.AccountNumber=@p2 AND p.AccountNumber=@p2 AND p.BankAccountUuid=q.BankAccountUuid
                 AND (q.CloseReason IS NULL OR q.CloseReason IN ('balance_changed','destination_changed'))
+            LIMIT 2
             """, row => (Id: row.GetInt64(0), Event: row.GetInt64(1), Member: row.GetInt64(2), Amount: row.GetInt64(3),
-                Issued: row.GetString(4), Closed: !row.IsDBNull(5), Version: row.GetInt64(6)), payment.Code!, owner,
-                (object?)payment.Number ?? DBNull.Value, environment).SingleOrDefault();
+                Issued: row.GetString(4), Closed: !row.IsDBNull(5), Version: row.GetInt64(6)), payment.Content, owner,
+                (object?)payment.Number ?? DBNull.Value, environment);
 
-        if (request.Id == 0 || booked.ToUnixTimeSeconds() <
+        if (matches.Count != 1)
+            return (BankDecision.Ignored, null);
+
+        var request = matches[0];
+
+        if (booked.ToUnixTimeSeconds() <
             DateTimeOffset.Parse(request.Issued, CultureInfo.InvariantCulture).ToUnixTimeSeconds())
             return (BankDecision.Ignored, null);
 
@@ -105,12 +110,4 @@ public sealed partial class Events
 
         return (BankDecision.Review, draft.Id);
     }
-
-
-    private static bool PaymentReference(BankObservation payment) =>
-        payment.Code is { Length: 12 } code && code.StartsWith("CPC", StringComparison.Ordinal) &&
-        code.All(char.IsAsciiLetterOrDigit) && code == code.ToUpperInvariant() &&
-        payment.Content is { } content &&
-        Regex.Matches(content, @"(?<![\p{L}\p{N}])CPC[A-Z0-9]{9}(?![\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-            is { Count: 1 } matches && matches[0].Value == code;
 }

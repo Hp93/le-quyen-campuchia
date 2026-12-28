@@ -375,15 +375,16 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         if (changed)
             CommitAndNotify(tx, owner);
-        else if (!Diagnostic(notification.Code) && !Diagnostic(notification.Content))
+        else
         {
             var payment = new BankObservation(notification.Id, null, notification.Bank, notification.Number,
-                notification.Direction, notification.Amount, notification.Code, notification.Content,
+                notification.Direction, notification.Amount, notification.Content,
                 notification.Reference, notification.Date, !string.IsNullOrWhiteSpace(notification.SubAccount));
 
             if (notification.Id <= 0 || notification.Amount <= 0 || notification.Direction is not ("in" or "out") ||
                 string.IsNullOrWhiteSpace(notification.Bank) || string.IsNullOrWhiteSpace(notification.Number) || payment.BookingTime is null)
-                return Results.BadRequest();
+                return Diagnostic(notification.Code) || Diagnostic(notification.Content)
+                    ? Results.Ok(new { success = true }) : Results.BadRequest();
 
             var (_, eventId) = events.ApplyBankPayment(tx, owner, environment, payment);
 
@@ -392,8 +393,6 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             if (eventId is long id)
                 updates.Notify(id);
         }
-        else
-            tx.Commit();
 
         return Results.Ok(new { success = true });
     }

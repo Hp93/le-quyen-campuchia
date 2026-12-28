@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
+import re
 import time
 import unicodedata
 import uuid
@@ -632,6 +633,7 @@ def check_qr_download(page, amount, reference, crc):
     with page.expect_download() as captured:
         page.get_by_role("button", name="Lưu ảnh").click()
     assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
+    assert captured.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     if args.decode_qr:
         from PIL import Image
         import zxingcpp
@@ -695,7 +697,19 @@ def check_payment_qr(browser):
     expect(manage.get_by_role("button", name="Xem mã QR · Minh · 002")).to_be_focused()
     manage.keyboard.press("Escape")
 
-    contexts = [browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 740}) for _ in range(2)]
+    contexts = [
+        browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 740}),
+        browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 440},
+                            is_mobile=True, has_touch=True),
+    ]
+    contexts[1].add_init_script("""(() => {
+        navigator.canShare = data => data.files?.length === 1;
+        navigator.share = async ({ files: [file] }) => {
+            if (window.rejectQrShare) throw new DOMException("Share unavailable", "NotAllowedError");
+            const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+            window.sharedQr = [file.name, file.type, ...header];
+        };
+    })()""")
     pages = [context.new_page() for context in contexts]
     for page in pages:
         assert page.goto(base + "/s/TAP1").ok
@@ -717,6 +731,30 @@ def check_payment_qr(browser):
         expect(page.locator(".qr-header").get_by_role("button", name="Đóng")).to_be_visible()
         expect(page.locator(".qr-footer").get_by_role("button", name="Đóng")).to_have_count(0)
         assert page.locator(".payment-qr").evaluate("(dialog) => dialog.scrollWidth <= dialog.clientWidth")
+    mobile = pages[1]
+    track = mobile.locator(".qr-scroll-track")
+    thumb = track.locator("div")
+    footer = mobile.locator(".qr-footer")
+    expect(track).to_be_visible()
+    expect(footer).not_to_be_in_viewport()
+    start = thumb.evaluate("(thumb) => thumb.style.transform")
+    mobile.locator(".qr-scroll").evaluate("(pane) => pane.scrollTop = pane.scrollHeight")
+    expect(footer).to_be_in_viewport()
+    expect(thumb).not_to_have_attribute("style", re.compile(re.escape(start)))
+    mobile.get_by_role("button", name="Lưu ảnh").tap()
+    mobile.wait_for_function("window.sharedQr !== undefined")
+    assert mobile.evaluate("window.sharedQr") == ["campuchia-thu-nghiem.png", "image/png", 137, 80, 78, 71, 13, 10, 26, 10]
+    mobile.evaluate("window.rejectQrShare = true")
+    mobile.get_by_role("button", name="Lưu ảnh").tap()
+    download = mobile.get_by_role("link", name="Tải ảnh PNG")
+    expect(download).to_be_visible()
+    with mobile.expect_download() as captured:
+        download.tap()
+    assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
+    assert captured.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    mobile.set_viewport_size({"width": 360, "height": 1000})
+    expect(track).to_be_hidden()
+
     first = pages[0]
     first.get_by_role("button", name="Kiểm tra trạng thái").click()
     expect(first.locator(".payment-qr [role=status]")).to_have_text(
