@@ -692,6 +692,13 @@ def check_payment_qr(browser):
     manage.locator("#open-preview").click()
     manage.get_by_role("button", name="Xem mã QR · Minh · 002").click()
     expect(manage.locator(".payment-qr")).to_contain_text("CPCTAP100201")
+    image = manage.locator(".payment-qr img").element_handle()
+    calls = []
+    manage.on("request", lambda request: calls.append(request.url))
+    manage.wait_for_timeout(10500)
+    assert image.evaluate("(img) => img.isConnected")
+    assert not any("/qr/" in url for url in calls), calls
+    assert 2 <= calls.count(base + "/api/shared/TAP1") <= 3, calls
     manage.keyboard.press("Escape")
     expect(manage.locator(".payment-qr")).to_be_hidden()
     expect(manage.get_by_role("button", name="Xem mã QR · Minh · 002")).to_be_focused()
@@ -702,14 +709,6 @@ def check_payment_qr(browser):
         browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 440},
                             is_mobile=True, has_touch=True),
     ]
-    contexts[1].add_init_script("""(() => {
-        navigator.canShare = data => data.files?.length === 1;
-        navigator.share = async ({ files: [file] }) => {
-            if (window.rejectQrShare) throw new DOMException("Share unavailable", "NotAllowedError");
-            const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-            window.sharedQr = [file.name, file.type, ...header];
-        };
-    })()""")
     pages = [context.new_page() for context in contexts]
     for page in pages:
         assert page.goto(base + "/s/TAP1").ok
@@ -741,15 +740,8 @@ def check_payment_qr(browser):
     mobile.locator(".qr-scroll").evaluate("(pane) => pane.scrollTop = pane.scrollHeight")
     expect(footer).to_be_in_viewport()
     expect(thumb).not_to_have_attribute("style", re.compile(re.escape(start)))
-    mobile.get_by_role("button", name="Lưu ảnh").tap()
-    mobile.wait_for_function("window.sharedQr !== undefined")
-    assert mobile.evaluate("window.sharedQr") == ["campuchia-thu-nghiem.png", "image/png", 137, 80, 78, 71, 13, 10, 26, 10]
-    mobile.evaluate("window.rejectQrShare = true")
-    mobile.get_by_role("button", name="Lưu ảnh").tap()
-    download = mobile.get_by_role("link", name="Tải ảnh PNG")
-    expect(download).to_be_visible()
-    with mobile.expect_download() as captured:
-        download.tap()
+    with mobile.expect_download(timeout=5000) as captured:
+        mobile.get_by_role("button", name="Lưu ảnh").tap()
     assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
     assert captured.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     mobile.set_viewport_size({"width": 360, "height": 1000})
@@ -785,11 +777,14 @@ def check_payment_qr(browser):
         page.get_by_role("button", name="Xem mã QR · Minh · 002").click()
         expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100201")
     check_qr_download(first, 310000, "CPCTAP100201", "350B")
+    old_key = first.locator(".qr-download input").input_value()
     current = api.get(path).json()
     change = {"revision": current["revision"], "kind": "addExpense", "label": "Nước", "amount": 20000,
               "participantIds": [ids[2]]}
     preview = api.post(path + "/changes/preview", headers=auth, data=change).json()
     assert api.post(path + "/changes", headers={**auth, "X-Correction-Preview": preview["previewToken"]}, data=change).ok
+    stale = first.request.post(base + "/api/shared/TAP1/members/002/qr/download", form={"qrKey": old_key})
+    assert stale.status == 409
     for page in pages:
         expect(page.locator(".payment-qr img")).to_have_count(0)
         expect(page.locator(".payment-qr [role=status]")).to_contain_text("330.000")

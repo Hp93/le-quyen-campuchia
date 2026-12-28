@@ -269,12 +269,22 @@ async function refreshFriendPreview(path) {
   const version = ++previewVersion;
   try {
     let response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
-    if (response.status === 404 && previewEventPath && version === previewVersion)
+    if (version !== previewVersion || !friendPreviewDialog.open) return;
+    const unavailable = response.status === 404;
+    if (unavailable) previewQr.sync(null);
+    if (unavailable && path !== previewEventPath && previewEventPath)
       response = await fetch(previewEventPath, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    if (!response.ok && response.status !== 404) throw new Error();
     const view = response.ok ? await response.json() : null;
-    if (friendPreviewDialog.open && version === previewVersion) updateFriendPreview(path, view);
+    if (friendPreviewDialog.open && version === previewVersion) {
+      if (!unavailable) previewQr.sync(view);
+      updateFriendPreview(path, view);
+    }
   } catch {
-    if (friendPreviewDialog.open && version === previewVersion) updateFriendPreview(path, null);
+    if (friendPreviewDialog.open && version === previewVersion) {
+      previewQr.suspend();
+      updateFriendPreview(path, null);
+    }
   }
 }
 
@@ -354,10 +364,7 @@ async function openSharingDialog(click) {
       if (accepted.shareStatus === "on") {
         const path = "/api/shared/" + accepted.code;
         previewStream = new EventSource(path + "/updates");
-        previewStream.onmessage = previewStream.onerror = () => {
-          refreshFriendPreview(path);
-          previewQr.refresh();
-        };
+        previewStream.onmessage = previewStream.onerror = () => refreshFriendPreview(path);
         await refreshFriendPreview(path);
       }
     } else {
@@ -785,6 +792,9 @@ async function refreshSaved() {
   refreshing = true;
   const before = accepted;
   try {
+    if (friendPreviewDialog.open && previewEventPath)
+      await refreshFriendPreview(previewStream ? new URL(previewStream.url).pathname.replace(/\/updates$/, "") : previewEventPath);
+
     if (before) {
       const latest = await request(eventPath);
       if (!document.hidden && !busy && accepted === before &&
@@ -804,10 +814,6 @@ async function refreshSaved() {
         showList(rows);
       }
     }
-    if (friendPreviewDialog.open && previewEventPath) {
-      await refreshFriendPreview(previewStream ? new URL(previewStream.url).pathname.replace(/\/updates$/, "") : previewEventPath);
-      previewQr.refresh();
-    }
   } catch {
     // The next visible check can recover from a temporary connection failure.
   } finally {
@@ -821,4 +827,6 @@ function pollSaved() {
 }
 document.addEventListener("visibilitychange", () => { pollSaved(); refreshSaved(); });
 window.addEventListener("focus", refreshSaved);
+window.addEventListener("online", refreshSaved);
+window.addEventListener("pageshow", event => { if (event.persisted) refreshSaved(); });
 loadPage().then(pollSaved).catch(pageError);

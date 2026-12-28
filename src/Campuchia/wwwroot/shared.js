@@ -34,16 +34,18 @@ async function refresh() {
       pending = false;
       const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
       if (response.status === 404) {
+        qr.sync(null);
         stream?.close();
         stream = undefined;
         message("Không tìm thấy sự kiện", false);
         return;
       }
       if (!response.ok) throw new Error();
-      const json = await response.text();
+      const view = await response.json();
       if (!navigator.onLine) throw new Error();
+      qr.sync(view);
+      const json = JSON.stringify(view);
       if (json !== last) {
-        const view = JSON.parse(json);
         renderFriend(bill, view, "h1", (member, trigger) => qr.open(path, member, trigger));
         document.title = view.title + " · Campuchia";
         last = json;
@@ -53,34 +55,27 @@ async function refresh() {
       retry.hidden = true;
       if (!stream || stream.readyState === EventSource.CLOSED) {
         stream = new EventSource(path + "/updates");
-        stream.onmessage = stream.onerror = () => {
-          refresh();
-          qr.refresh();
-        };
+        stream.onmessage = stream.onerror = refresh;
       }
     }
   } catch {
+    qr.suspend();
     message("Không thể tải sự kiện. Vui lòng kiểm tra kết nối.", true);
   } finally {
     loading = false;
   }
 }
 
-function revalidate() {
-  bill.hidden = true;
-  refresh();
-}
-
-retry.onclick = revalidate;
+retry.onclick = refresh;
 let pollTimer;
 function pollVisible() {
   clearInterval(pollTimer);
   if (!document.hidden) pollTimer = setInterval(refresh, 5000);
 }
-document.addEventListener("visibilitychange", () => { pollVisible(); if (!document.hidden) revalidate(); });
-window.addEventListener("focus", revalidate);
+document.addEventListener("visibilitychange", () => { pollVisible(); if (!document.hidden) refresh(); });
+window.addEventListener("focus", refresh);
 pollVisible();
-window.addEventListener("online", revalidate);
+window.addEventListener("online", refresh);
 window.addEventListener("offline", () => message("Hãy kết nối lại để xem sự kiện.", true));
-window.addEventListener("pageshow", event => { if (event.persisted) revalidate(); });
+window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
 refresh();

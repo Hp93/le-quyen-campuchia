@@ -60,9 +60,6 @@ export function paymentQr(renderBill) {
   let selection;
   let request;
   let imageUrl;
-  let downloadUrl;
-  let timer;
-  const saveButton = button("Lưu ảnh", () => check("save"), "outline", "save");
   const statusButton = button("Kiểm tra trạng thái", () => check("check"), "primary", "history");
 
   function setActions(...controls) {
@@ -75,8 +72,6 @@ export function paymentQr(renderBill) {
     setActions();
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = undefined;
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    downloadUrl = undefined;
   }
 
   function invalidate() {
@@ -124,54 +119,37 @@ export function paymentQr(renderBill) {
     if (test) summary.append(element("p", "Thử nghiệm · Không chuyển tiền thật", "qr-warning"));
     summary.append(image);
     details.append(summary, fields);
-    setActions(saveButton, statusButton);
+    const form = element("form", undefined, "qr-download");
+    form.method = "post";
+    form.action = selection.path + "/members/" + selection.code + "/qr/download";
+    const key = element("input");
+    key.type = "hidden";
+    key.name = "qrKey";
+    key.value = selection.key;
+    const save = button("Lưu ảnh", null, "outline", "save");
+    save.type = "submit";
+    form.append(key, save);
+    setActions(form, statusButton);
     showPending(checked);
   }
 
-  async function saveImage(png, environment, isCurrent) {
-    const filename = environment === "test" ? "campuchia-thu-nghiem.png" : "campuchia.png";
-    const touch = matchMedia("(pointer: coarse)").matches;
-    const active = navigator.userActivation?.isActive !== false;
-    if (touch && active && navigator.share && navigator.canShare) {
-      const data = { files: [new File([png], filename, { type: "image/png" })] };
-      if (navigator.canShare(data)) {
-        try {
-          await navigator.share(data);
-          return;
-        } catch (error) {
-          if (error.name === "AbortError" || !isCurrent()) return;
-        }
-      }
-    }
-
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    downloadUrl = URL.createObjectURL(png);
-    const link = element("a", "Tải ảnh PNG", "outline icon-label qr-download");
-    link.href = downloadUrl;
-    link.download = filename;
-    link.target = "_blank";
-    link.rel = "noopener";
-    if (!touch && active && "download" in link) {
-      link.hidden = true;
-      dialog.append(link);
-      link.click();
-      link.remove();
+  function sync(view) {
+    if (!selection || !dialog.open || document.hidden) return;
+    const member = view?.members.find(row => row.code === selection.code);
+    const state = JSON.stringify([view?.status, member?.status, member?.name, member?.qrKey]);
+    if (selection.lastState === state) return;
+    selection.lastState = state;
+    if (member?.qrKey === selection.key) {
+      const name = "Thanh toán cho " + member.name;
+      if (title.textContent !== name) title.textContent = name;
+      if (!imageUrl && !request) check("refresh", view);
       return;
     }
-
-    link.prepend(icon("save"));
-    link.addEventListener("click", () => setTimeout(() => {
-      if (!link.isConnected) return;
-      link.replaceWith(saveButton);
-      saveButton.focus({ preventScroll: true });
-    }, 0), { once: true });
-    saveButton.replaceWith(link);
-    link.focus({ preventScroll: true });
+    check("sync", view);
   }
 
-  async function check(action) {
+  async function check(action, view) {
     if (!selection || !dialog.open || document.hidden) return;
-    if (request && action === "poll") return;
     const current = selection;
     if (action === "check") current.checked = true;
     const wasVisible = !!imageUrl;
@@ -192,11 +170,13 @@ export function paymentQr(renderBill) {
     if (!keepImage) notice.textContent = "Đang kiểm tra phần chia…";
     try {
       if (!navigator.onLine) throw new Error();
-      const bill = await read(current.path);
-      const view = bill.ok ? await bill.json() : null;
-      if (!isCurrent()) return;
-      if (!view && bill.status !== 404) throw new Error();
-      renderBill?.(current.path, view);
+      if (view === undefined) {
+        const bill = await read(current.path);
+        view = bill.ok ? await bill.json() : null;
+        if (!isCurrent()) return;
+        if (!view && bill.status !== 404) throw new Error();
+        renderBill?.(current.path, view);
+      }
       const member = view?.members.find(row => row.code === current.code);
       if (!member?.qrKey || member.qrKey !== current.key) {
         clear();
@@ -216,14 +196,14 @@ export function paymentQr(renderBill) {
         return;
       }
 
-      if (!current.issued && action === "poll") {
+      if (!current.issued && action !== "open") {
         clear();
         notice.textContent = "Hãy kiểm tra lại để mở mã QR.";
         setActions(button("Thử lại", () => check("open")));
         return;
       }
 
-      if (keepImage && action !== "save") {
+      if (keepImage) {
         const status = await qr("status");
         if (!isCurrent()) return;
         requireSuccess(status);
@@ -248,14 +228,11 @@ export function paymentQr(renderBill) {
       requireSuccess(response);
       const png = await response.blob();
       if (!isCurrent()) return;
-      if (action === "save" && keepImage) {
-        await saveImage(png, current.payment.environment, isCurrent);
-      } else {
-        clear();
-        showPayment({ ...current.payment, name: member.name }, png, current.checked);
-      }
+      clear();
+      showPayment({ ...current.payment, name: member.name }, png, current.checked);
     } catch (error) {
       if (signal.aborted || selection !== current) return;
+      current.lastState = undefined;
       clear();
       if (action !== "recover" && error instanceof QrResponseError && [404, 409].includes(error.status)) {
         if (request === controller) request = undefined;
@@ -282,26 +259,21 @@ export function paymentQr(renderBill) {
     if (!dialog.open) dialog.showModal();
     scroll.scrollTop = 0;
     close.focus();
-    schedule();
     check("open");
   }
 
-  function schedule() {
-    clearInterval(timer);
-    if (dialog.open && !document.hidden) timer = setInterval(() => check("poll"), 5000);
-  }
-
-  function refresh() {
+  function suspend() {
     if (!dialog.open) return;
+    selection.lastState = undefined;
     invalidate();
-    check("refresh");
+    notice.textContent = "Vui lòng kết nối lại để kiểm tra phần chia mới nhất.";
+    setActions(button("Thử lại", () => check(selection.issued ? "refresh" : "open")));
   }
 
   dialog.addEventListener("close", () => {
     const previous = selection;
     selection = undefined;
     invalidate();
-    clearInterval(timer);
     if (previous?.trigger?.isConnected) previous.trigger.focus();
     else if (previous?.trigger) {
       const row = [...document.querySelectorAll("details[data-member]")].find(
@@ -309,12 +281,9 @@ export function paymentQr(renderBill) {
       row?.querySelector("summary")?.focus();
     }
   });
-  document.addEventListener("visibilitychange", () => { schedule(); refresh(); });
-  window.addEventListener("focus", refresh);
-  window.addEventListener("online", refresh);
-  window.addEventListener("offline", refresh);
-  window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
-  return { open, refresh, close: () => { if (dialog.open) dialog.close(); } };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) suspend(); });
+  window.addEventListener("offline", suspend);
+  return { open, sync, suspend, close: () => { if (dialog.open) dialog.close(); } };
 }
 
 class QrResponseError extends Error {

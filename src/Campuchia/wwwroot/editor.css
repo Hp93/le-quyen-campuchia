@@ -351,10 +351,7 @@ tbody tr:hover { background: #fafaff; }
 .payment-qr .qr-summary { gap: 6px; }
 .payment-qr .qr-details:empty { display: none; }
 .payment-qr .qr-footer { margin: 0; padding: 12px var(--qr-padding); border-top: 1px solid var(--line); }
-.payment-qr .qr-download {
-  min-height: 44px; padding: 8px 12px; border: 1px solid #dedfeb; border-radius: 12px;
-  font-size: 14px; font-weight: 600; text-decoration: none;
-}
+.payment-qr .qr-download { padding: 0; }
 .payment-qr img { display: block; width: min(215px, 100%); height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; }
 .payment-qr .qr-fields { margin: 0; }
 .payment-qr .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px; }

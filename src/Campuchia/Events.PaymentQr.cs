@@ -15,12 +15,27 @@ public sealed partial class Events
     {
         var request = context.Request;
 
-        var hasBody = request.ContentLength is > 0;
+        var key = request.Headers["X-QR-Key"];
 
-        if (!hasBody && context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
-            hasBody = await request.Body.ReadAsync(new byte[1], context.RequestAborted) != 0;
+        if (operation == "download")
+        {
+            if (request.ContentLength is not (> 0 and <= 128) ||
+                request.ContentType != "application/x-www-form-urlencoded")
+                return Results.BadRequest();
 
-        var result = CheckQr(context, code, memberCode, operation, hasBody);
+            var form = await request.ReadFormAsync(context.RequestAborted);
+
+            if (form.Count != 1)
+                return Results.BadRequest();
+
+            key = form["qrKey"];
+        }
+        else if (request.ContentLength is > 0 ||
+            context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true &&
+            await request.Body.ReadAsync(new byte[1], context.RequestAborted) != 0)
+            return Results.BadRequest();
+
+        var result = CheckQr(context, code, memberCode, operation, key);
 
         if (result.Error is not null)
             return result.Error;
@@ -46,14 +61,16 @@ public sealed partial class Events
             return Results.StatusCode(503);
         }
 
-        var current = CheckQr(context, code, memberCode, "image", hasBody);
+        var current = CheckQr(context, code, memberCode, operation, key);
 
-        return current.Error ?? Results.File(png, "image/png");
+        var filename = payment.Environment == "test" ? "campuchia-thu-nghiem.png" : "campuchia.png";
+
+        return current.Error ?? Results.File(png, "image/png", operation == "download" ? filename : null);
     }
 
 
     private (QrPayment? Payment, IResult? Error) CheckQr(HttpContext context, string code, string memberCode,
-        string operation, bool hasBody)
+        string operation, Microsoft.Extensions.Primitives.StringValues key)
     {
         using var connection = database.Open();
 
@@ -79,20 +96,24 @@ public sealed partial class Events
 
         var request = context.Request;
 
-        var key = request.Headers["X-QR-Key"];
-
         var validKey = key.Count == 1 && key[0] is { Length: 64 } value && value.All(char.IsAsciiHexDigitUpper);
 
-        if (!validKey || request.QueryString.HasValue || hasBody)
+        if (!validKey || request.QueryString.HasValue)
         {
-            logger.LogWarning("Payment QR returned HTTP 400. Key valid {ValidKey}, query present {HasQuery}, body present {HasBody}.",
-                validKey, request.QueryString.HasValue, hasBody);
+            logger.LogWarning("Payment QR returned HTTP 400. Key valid {ValidKey}, query present {HasQuery}.",
+                validKey, request.QueryString.HasValue);
 
             return (null, Results.BadRequest(new { code = "invalid_request" }));
         }
 
-        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site.ToString() is "cross-site" or "same-site" ||
-            request.Headers.TryGetValue("Origin", out var origin) &&
+        var site = request.Headers["Sec-Fetch-Site"].ToString();
+
+        var origin = request.Headers.Origin.ToString();
+
+        // The shared page's no-referrer policy sends Origin: null on form submissions.
+        var localDownload = operation == "download" && site == "same-origin" && origin == "null";
+
+        if (site is "cross-site" or "same-site" || !localDownload && origin.Length > 0 &&
             !string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase))
             return (null, Results.StatusCode(403));
 
