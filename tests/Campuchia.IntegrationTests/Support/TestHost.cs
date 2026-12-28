@@ -29,6 +29,7 @@ public sealed class TestHost : IAsyncLifetime
     internal bool Sandbox { get; init; }
 
     internal TimeProvider? ReceivingClock { get; init; }
+    internal string? ReconciliationIntervalMinutes { get; init; }
 
     internal ILogger<Receiving>? ReceivingLogger { get; init; }
 
@@ -128,6 +129,8 @@ public sealed class TestHost : IAsyncLifetime
         builder.Configuration["DataDirectory"] = directory.FullName;
 
         builder.Configuration["SePay:PublicOrigin"] = SePayPublicOrigin;
+
+        builder.Configuration["SePay:ReconciliationIntervalMinutes"] = ReconciliationIntervalMinutes;
 
         if (FileLogMinimumLevel is { } level)
             builder.Configuration["Logging:File:MinimumLevel"] = level.ToString();

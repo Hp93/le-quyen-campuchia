@@ -26,15 +26,8 @@ public sealed partial class Events
         var now = Database.Timestamp(utcClock.GetUtcNow().UtcDateTime);
 
         tx.Execute("""
-            UPDATE Events SET CompletedAt=@p0, CollectionCycle=CollectionCycle+@p1,
-                Revision=Revision+1, UpdatedAt=@p2 WHERE EventId=@p3
-            """, complete ? now : DBNull.Value, complete ? 0 : 1, now, id);
-
-        if (complete)
-            tx.Execute("""
-                UPDATE PaymentRequests SET ClosedAt=@p0, CloseReason='event_done'
-                WHERE EventId=@p1 AND ClosedAt IS NULL
-                """, now, id);
+            UPDATE Events SET CompletedAt=@p0, Revision=Revision+1, UpdatedAt=@p1 WHERE EventId=@p2
+            """, complete ? now : DBNull.Value, now, id);
 
         var result = OwnerState(tx, Load(tx, account, id)!);
 

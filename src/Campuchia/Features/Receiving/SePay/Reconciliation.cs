@@ -3,17 +3,25 @@ using Microsoft.Data.Sqlite;
 
 namespace Campuchia;
 
-internal sealed class ReconciliationLimit
+internal sealed class ReconciliationOptions
 {
-    public ReconciliationLimit(IConfiguration configuration)
+    public ReconciliationOptions(IConfiguration configuration)
     {
-        var setting = configuration["SePay:ReconciliationLookbackHours"];
+        var interval = configuration["SePay:ReconciliationIntervalMinutes"];
 
-        Hours = setting is null ? 24 : int.TryParse(setting, NumberStyles.None, CultureInfo.InvariantCulture, out var hours)
+        var minutes = interval is null ? 480 : int.TryParse(interval, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            && parsed is > 0 and <= (int)(uint.MaxValue / 60_000) ? parsed : throw new InvalidOperationException("Invalid SePay reconciliation interval.");
+
+        Interval = TimeSpan.FromMinutes(minutes);
+
+        var lookback = configuration["SePay:ReconciliationLookbackHours"];
+
+        LookbackHours = lookback is null ? 48 : int.TryParse(lookback, NumberStyles.None, CultureInfo.InvariantCulture, out var hours)
             && hours is > 0 and <= 876000 ? hours : throw new InvalidOperationException("Invalid SePay reconciliation lookback.");
     }
 
-    public int Hours { get; }
+    public TimeSpan Interval { get; }
+    public int LookbackHours { get; }
 }
 
 public sealed class ReconciliationWake
@@ -50,7 +58,7 @@ public sealed class ReconciliationWake
 
 internal sealed class Reconciliation(Database database, IConfiguration configuration, TimeProvider clock, SePay provider,
     Events events, ShareUpdates updates, ReceivingKeys keys, ReconciliationWake wake,
-    ReconciliationLimit limit, ILogger<Reconciliation> logger) : BackgroundService
+    ReconciliationOptions options, ILogger<Reconciliation> logger) : BackgroundService
 {
     private sealed record Profile(long Owner, long Revision, string? Uuid, byte[]? Token, string Environment, bool Active);
 
@@ -65,10 +73,10 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
 
         var interrupted = false;
 
-        var wait = TimeSpan.FromMinutes(15);
-
         while (!stoppingToken.IsCancellationRequested)
         {
+            (TimeSpan Delay, bool Retry) next;
+
             try
             {
                 if (!interrupted)
@@ -87,27 +95,27 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
                     interrupted = true;
                 }
 
-                wait = await Check(trigger, stoppingToken);
+                next = await Check(trigger, stoppingToken);
             }
             catch (SqliteException)
             {
                 logger.LogWarning("SePay reconciliation database unavailable.");
 
-                wait = TimeSpan.FromMinutes(1);
+                next = (TimeSpan.FromMinutes(1), true);
             }
 
-            trigger = await wake.Wait(wait, clock, stoppingToken) ? "verified"
-                : wait == TimeSpan.FromMinutes(15) ? "scheduled" : "retry";
+            trigger = await wake.Wait(next.Delay, clock, stoppingToken) ? "verified"
+                : next.Retry ? "retry" : "scheduled";
         }
     }
 
 
-    private async Task<TimeSpan> Check(string trigger, CancellationToken cancellation)
+    private async Task<(TimeSpan Delay, bool Retry)> Check(string trigger, CancellationToken cancellation)
     {
         var scan = Start(trigger);
 
         if (scan is null)
-            return TimeSpan.FromMinutes(15);
+            return (options.Interval, false);
 
         string? error = null;
 
@@ -148,10 +156,10 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
         Finish(scan, error);
 
         if (retry is { } retryAt && retryAt > clock.GetUtcNow())
-            return retryAt - clock.GetUtcNow();
+            return (retryAt - clock.GetUtcNow(), true);
 
         return error is "scan_failed" or "provider_unavailable" or "rate_limited"
-            ? TimeSpan.FromSeconds(60 + Random.Shared.Next(0, 16)) : TimeSpan.FromMinutes(15);
+            ? (TimeSpan.FromSeconds(60 + Random.Shared.Next(0, 16)), true) : (options.Interval, false);
     }
 
     private Scan? Start(string trigger)
@@ -167,11 +175,11 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
 
         var end = DateTimeOffset.FromUnixTimeSeconds(clock.GetUtcNow().ToUnixTimeSeconds());
 
-        var cutoff = end.AddHours(-limit.Hours);
+        var cutoff = end.AddHours(-options.LookbackHours);
 
         var earliest = profile.Active && profile.Uuid is not null ? tx.Query("""
             SELECT min(q.IssuedAt) FROM PaymentRequests q JOIN Events e USING (EventId)
-            WHERE e.AccountId=@p0 AND e.CompletedAt IS NULL AND e.CollectionCycle=q.CollectionCycle
+            WHERE e.AccountId=@p0 AND e.CompletedAt IS NULL
               AND q.BankAccountUuid=@p1 AND q.Environment=@p2 AND (q.ClosedAt IS NULL OR q.CloseReason IN ('balance_changed','destination_changed'))
               AND NOT EXISTS (SELECT 1 FROM BankReceipts b WHERE b.RequestId=q.RequestId)
               AND EXISTS (SELECT 1 FROM Members m JOIN MemberDues d ON d.MemberId=m.MemberId AND d.EventId=m.EventId
@@ -206,7 +214,7 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
             ON CONFLICT DO NOTHING RETURNING RunId
             """, profile.Owner, (object?)profile.Uuid ?? DBNull.Value, trigger, Stamp(clock.GetUtcNow()),
                 skip is null ? DBNull.Value : Stamp(clock.GetUtcNow()), skip is null ? Stamp(start) : DBNull.Value,
-                skip is null ? Stamp(end) : DBNull.Value, limit.Hours, skip is null && requested < cutoff,
+                skip is null ? Stamp(end) : DBNull.Value, options.LookbackHours, skip is null && requested < cutoff,
                 skip is null ? "running" : "skipped", (object?)skip ?? DBNull.Value, profile.Environment);
 
         tx.Commit();

@@ -53,7 +53,7 @@ The host links TPBank in SePay, then verifies the recipient, API access and sign
 | One current request, correct account, exact outstanding amount | Credit once and remove the QR. |
 | Smaller amount, or an eligible payment against a replaced request | Hold for review, credit zero and suspend collection for that friend. Two transfers of 200,000 and 110,000 cannot settle a 310,000 request. |
 | More than the requested or outstanding amount | Ignore the transfer. Host and payer resolve it externally. The host can then record the verified full balance manually. |
-| Ambiguous or missing reference, wrong account, outgoing transfer, already settled request or earlier collection cycle | Leave balances unchanged. |
+| Ambiguous or missing reference, wrong account, outgoing transfer, already settled request or completed event | Leave balances unchanged. |
 
 A hold shows **Đang kiểm tra** and blocks further settlement for that friend. **The current release has no in-app resolution workflow.** The intended future options are to record full settlement once or record return of the uncredited money and issue a new request for the outstanding balance. Returning uncredited money is distinct from refunding a prior payment.
 
@@ -61,6 +61,6 @@ A hold shows **Đang kiểm tra** and blocks further settlement for that friend.
 
 On a completed event’s shared page, members see a thank-you message and a brief confetti animation. Reduced-motion preferences suppress the animation.
 
-The host decides when to finish an event. Zero balances leave the event running until the host chooses **Hoàn tất sự kiện**. Completion stops collection even with outstanding balances, refunds or reviews. It preserves the bill, history and sharing setting. **Mở lại sự kiện** resumes editing and collection with fresh references. Switching sharing off alone leaves previously issued requests eligible for incoming transfers.
+Recording the last outstanding payment automatically finishes the event when no refunds or payment reviews remain. The host can also choose **Hoàn tất sự kiện** at any time. Completion stops collection even with outstanding balances, refunds or reviews. It preserves the bill, history and sharing setting. **Mở lại sự kiện** resumes editing and collection. Open references can be used again when the outstanding amount and receiving account still match. Switching sharing off alone leaves previously issued requests eligible for incoming transfers.
 
 **Open decision.** The release has no agreed retention period for settled events or automatic expiry for shared links. The host can switch off sharing independently of completion.

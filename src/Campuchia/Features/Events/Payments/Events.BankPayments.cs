@@ -29,7 +29,7 @@ public sealed partial class Events
             JOIN ReceivingSettings s ON s.AccountId=e.AccountId
             JOIN ReceivingProfiles p ON p.AccountId=s.AccountId AND p.Environment=s.Environment
             WHERE instr(@p0,q.Reference)>0 AND e.AccountId=@p1 AND e.CompletedAt IS NULL AND e.ShareStatus<>'draft'
-                AND e.CollectionCycle=q.CollectionCycle AND m.Archived=0 AND s.Environment=@p3 AND q.Environment=@p3
+                AND m.Archived=0 AND s.Environment=@p3 AND q.Environment=@p3
                 AND q.AccountNumber=@p2 AND p.AccountNumber=@p2 AND p.BankAccountUuid=q.BankAccountUuid
                 AND (q.CloseReason IS NULL OR q.CloseReason IN ('balance_changed','destination_changed'))
             LIMIT 2

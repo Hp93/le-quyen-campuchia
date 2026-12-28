@@ -1,8 +1,9 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
-WORKDIR /source
+WORKDIR /source/Campuchia
 COPY src/Campuchia/*.csproj ./
 RUN dotnet restore
 COPY src/Campuchia/ ./
+COPY src/Database/Schema.sql /source/Database/Schema.sql
 RUN dotnet publish -c Release --no-restore -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0

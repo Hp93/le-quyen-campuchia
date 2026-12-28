@@ -16,7 +16,7 @@ Start with the [product rules and worked bill](document/spec-v0.2.md), then read
 | Collect or record a payment | [Payments](src/Campuchia/Features/Events/Payments) issues VietQRs and applies manual payments, refunds and bank transfers to the event. |
 | Set up and receive bank transfers | [Receiving](src/Campuchia/Features/Receiving) verifies the receiving account. Its [SePay integration](src/Campuchia/Features/Receiving/SePay) passes incoming transfers from webhooks and reconciliation to event payments. |
 
-The [SQLite schema](src/Campuchia/Infrastructure/Persistence/Schema.sql) and [schema reference](document/database-schema.md) describe the stored data. The [browser UI](src/Campuchia/wwwroot) contains the host editor and public friend page. The [test projects](tests) follow the same feature groups and share bill fixtures. See [Run the checks](#run-the-checks) for the test commands.
+The [SQLite schema](src/Database/Schema.sql) and [schema reference](document/database-schema.md) describe the stored data. The [browser UI](src/Campuchia/wwwroot) contains the host editor and public friend page. The [test projects](tests) follow the same feature groups and share bill fixtures. See [Run the checks](#run-the-checks) for the test commands.
 
 ## Build and run locally
 

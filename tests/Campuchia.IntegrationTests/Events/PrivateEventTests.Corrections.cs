@@ -21,13 +21,15 @@ public partial class PrivateEventTests
 
         var receipt = await Confirm(owner, payments, await PaymentFor(owner, draft));
 
+        var running = await ReopenEvent(owner, receipt.Draft);
+
         var expense = Assert.Single(draft.Bill.Expenses);
 
         DraftChange Edit(Draft saved, long amount) =>
             new(saved.Revision, "editExpense", expense.Id, Label: expense.Label, Amount: amount,
                 ParticipantIds: expense.ParticipantIds);
 
-        var command = Edit(receipt.Draft, 280000);
+        var command = Edit(running, 280000);
 
         var preview = await PreviewChange(owner, changes, command);
 
@@ -35,7 +37,7 @@ public partial class PrivateEventTests
 
         Assert.Equal(30000L, (long)preview["after"]!["refund"]!);
 
-        Assert.Equal(receipt.Draft.Revision, (await owner.GetFromJsonAsync<Draft>($"{Events}/{draft.Id}"))!.Revision);
+        Assert.Equal(running.Revision, (await owner.GetFromJsonAsync<Draft>($"{Events}/{draft.Id}"))!.Revision);
 
         var token = (string)preview["previewToken"]!;
 
@@ -141,12 +143,14 @@ public partial class PrivateEventTests
 
         var receipt = await Confirm(owner, payments, await PaymentFor(owner, draft));
 
+        var reopened = await ReopenEvent(owner, receipt.Draft);
+
         var expense = Assert.Single(draft.Bill.Expenses);
 
         var member = draft.Bill.Members[1];
 
-        var corrected = await Change(owner, receipt.Draft,
-            new DraftChange(receipt.Draft.Revision, "editExpense", expense.Id, Label: expense.Label, Amount: 280000,
+        var corrected = await Change(owner, reopened,
+            new DraftChange(reopened.Revision, "editExpense", expense.Id, Label: expense.Label, Amount: 280000,
                 ParticipantIds: [draft.Bill.HostId, member.Id]));
 
         var withTaxi = await AddExpense(owner, corrected, "Taxi", 150000, [member.Id]);
@@ -196,9 +200,11 @@ public partial class PrivateEventTests
 
         var receipt = await Confirm(owner, payments, await PaymentFor(owner, draft));
 
+        var reopened = await ReopenEvent(owner, receipt.Draft);
+
         var expense = Assert.Single(draft.Bill.Expenses);
 
-        var corrected = await Change(owner, receipt.Draft, new DraftChange(receipt.Draft.Revision, "editExpense",
+        var corrected = await Change(owner, reopened, new DraftChange(reopened.Revision, "editExpense",
             expense.Id, Label: expense.Label, Amount: 280000, ParticipantIds: expense.ParticipantIds));
 
         var refund = await PaymentFor(owner, corrected, 30000);
