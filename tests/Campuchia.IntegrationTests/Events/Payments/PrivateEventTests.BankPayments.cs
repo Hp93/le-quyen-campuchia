@@ -220,6 +220,10 @@ public sealed partial class PrivateEventTests
 
         Assert.Null(frozen.Members[1].QrKey);
 
+        Assert.Equal("CPCTAP100101", frozen.Members[1].PaymentReference);
+
+        Assert.Equal("CPCTAP100101", finished.View!.Members[1].PaymentReference);
+
         Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, "CPCTAP100101", "fixture-hmac",
             amount: 310000, extractedCode: "CPCTAP100101", transactionId: 81002));
 
@@ -230,6 +234,12 @@ public sealed partial class PrivateEventTests
         var next = await OpenQr(guest, "001", (await SharedQr(guest)).Members[1].QrKey!);
 
         Assert.Equal("CPCTAP100102", (string?)next["reference"]);
+
+        var reopenedMember = (await SharedQr(guest)).Members[1];
+
+        Assert.Equal(new[] { "CPCTAP100102", "CPCTAP100101" }, reopenedMember.PaymentReferences);
+
+        Assert.True(reopenedMember.HasOpenRequest);
 
         Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, "CPCTAP100101", "fixture-hmac",
             amount: 310000, extractedCode: "CPCTAP100101", transactionId: 81002));
@@ -242,7 +252,13 @@ public sealed partial class PrivateEventTests
 
         Assert.All(retries, status => Assert.Equal(HttpStatusCode.OK, status));
 
-        Assert.Equal("paid", (await SharedQr(guest)).Members[1].Status);
+        var paidMember = (await SharedQr(guest)).Members[1];
+
+        Assert.Equal("paid", paidMember.Status);
+
+        Assert.Equal(reopenedMember.PaymentReferences, paidMember.PaymentReferences);
+
+        Assert.False(paidMember.HasOpenRequest);
 
         using var db = host.OpenDatabase();
 

@@ -62,11 +62,17 @@ function memberBreakdown(member, hostDetail, showParticipants, owner, members) {
   detail.append(total);
   if (!member.isHost) {
     detail.append(moneyLine("Đã trả", member.netRepaidVnd));
-    if (member.paymentReference) {
-      const reference = element("div", undefined, "line");
-      reference.append(element("span", "Mã tham chiếu"), element("b", member.paymentReference, "friend-reference"));
-      detail.append(reference);
+    const references = member.paymentReferences ?? (member.paymentReference ? [member.paymentReference] : []);
+    const history = element("div", undefined, "line");
+    const codes = element("div", undefined, "friend-references");
+    if (!references.length) codes.textContent = "Chưa có";
+    for (const code of references) {
+      const reference = element("b", code, "friend-reference");
+      if (!member.hasOpenRequest || code !== member.paymentReference) reference.classList.add("past");
+      codes.append(reference);
     }
+    history.append(element("span", "Mã tham chiếu"), codes);
+    detail.append(history);
     if (member.status === "review") {
       const review = element("div", undefined, "line breakdown-balance");
       review.append(element("span", "Trạng thái"), element("b", "Đang kiểm tra"));
@@ -203,7 +209,11 @@ export function renderFriend(container, view, heading = "h1", openQr) {
   count.append(icon(view.status === "complete" ? "done" : "users"),
     document.createTextNode(view.friendsToPay + " người cần thanh toán" + pending));
   list.append(count, ...memberRows(container, view, undefined, openQr));
-  card.append(header, list);
+  card.append(header);
+  if (view.status === "complete") {
+    card.append(element("p", "Cảm ơn mọi người đã tham gia! Hẹn gặp lại nhé!", "friend-thanks"));
+  }
+  card.append(list);
   const time = element("time", undefined, "hint icon-label");
   time.append(icon("clock"), document.createTextNode(displayUpdateTime(view.updatedAt)));
   time.dateTime = view.updatedAt;

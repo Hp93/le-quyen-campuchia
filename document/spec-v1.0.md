@@ -59,6 +59,8 @@ A hold shows **Đang kiểm tra** and blocks further settlement for that friend.
 
 ## Finish or reopen
 
+On a completed event’s shared page, members see a thank-you message and a brief confetti animation. Reduced-motion preferences suppress the animation.
+
 The host decides when to finish an event. Zero balances leave the event running until the host chooses **Hoàn tất sự kiện**. Completion stops collection even with outstanding balances, refunds or reviews. It preserves the bill, history and sharing setting. **Mở lại sự kiện** resumes editing and collection with fresh references. Switching sharing off alone leaves previously issued requests eligible for incoming transfers.
 
 **Open decision.** The release has no agreed retention period for settled events or automatic expiry for shared links. The host can switch off sharing independently of completion.

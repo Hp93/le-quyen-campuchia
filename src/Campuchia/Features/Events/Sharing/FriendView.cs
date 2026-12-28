@@ -57,6 +57,10 @@ public sealed record FriendMember(string Code, string Name, bool IsHost, long Sh
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PaymentReference { get; init; }
 
+    public string[] PaymentReferences { get; init; } = [];
+
+    public bool HasOpenRequest { get; init; }
+
     [JsonIgnore]
     public bool NeedsSettlementTracking { get; init; }
 }

@@ -248,7 +248,7 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
 
         var draft = Load(tx, account, id);
 
-        return draft is null ? null : View(tx, draft);
+        return draft is null ? null : WithReferenceHistory(tx, draft, View(tx, draft));
     }
 
     public IResult Share(long account, long id, SharingChange change)
@@ -334,31 +334,39 @@ public sealed partial class Events(Database database, ShareUpdates updates, Sett
             return ReadShared(code, issue: true);
         }
 
-        var result = WithPaidReferences(tx, draft, sharing.View);
+        var result = WithReferenceHistory(tx, draft, sharing.View);
 
         tx.Commit();
 
         return result;
     }
 
-    private static FriendView WithPaidReferences(SqliteTransaction tx, Draft draft, FriendView view)
+    private static FriendView WithReferenceHistory(SqliteTransaction tx, Draft draft, FriendView view)
     {
-        if (!view.Members.Any(member => member.Status == "paid"))
+        if (draft.ShareStatus == "draft")
             return view;
 
-        var paid = tx.Query("""
-            SELECT m.MemberNo, q.Reference FROM PaymentRequests q
-            JOIN Members m USING (EventId,MemberId)
-            WHERE q.EventId=@p0 AND q.CollectionCycle=@p1 AND q.CloseReason='paid'
-            ORDER BY q.Version
-            """, row => (Code: ShortCode(row.GetInt32(0), 3), Reference: row.GetString(1)), draft.Id, draft.CollectionCycle)
-            .ToLookup(row => row.Code, row => row.Reference);
+        var references = tx.Query("""
+            SELECT m.MemberNo, q.Reference, q.ClosedAt IS NULL
+            FROM PaymentRequests q JOIN Members m USING (EventId, MemberId)
+            WHERE q.EventId=@p0
+            ORDER BY m.MemberNo, q.Version DESC
+            """, row => (Code: ShortCode(row.GetInt32(0), 3), Reference: row.GetString(1), Open: row.GetBoolean(2)), draft.Id)
+            .ToLookup(row => row.Code);
 
         return view with
         {
-            Members = view.Members.Select(member => member.Status == "paid"
-                ? member with { PaymentReference = paid[member.Code].LastOrDefault() }
-                : member).ToArray()
+            Members = view.Members.Select(member =>
+            {
+                var history = references[member.Code].ToArray();
+
+                return member with
+                {
+                    PaymentReference = history.FirstOrDefault().Reference,
+                    PaymentReferences = history.Select(row => row.Reference).ToArray(),
+                    HasOpenRequest = history.FirstOrDefault().Open
+                };
+            }).ToArray()
         };
     }
 

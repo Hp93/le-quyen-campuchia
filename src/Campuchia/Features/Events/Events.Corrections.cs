@@ -74,7 +74,7 @@ public sealed partial class Events
 
         var ownerDraft = draft with
         {
-            View = view,
+            View = WithReferenceHistory(tx, draft, view),
             OpenDues = OpenDueSummaries(tx, draft.Id),
             RequiresCorrectionPreview = RequiresPreview(tx, draft, facts)
         };

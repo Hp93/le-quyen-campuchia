@@ -52,7 +52,7 @@ Manual commands submit the reviewed due IDs and a positive magnitude. The endpoi
 
 ## Sharing and payment requests
 
-The public projection includes active members and former members with settlement facts. It orders rows by member code and gives review status priority over refund, due and settled states. Private reasons, provider identifiers, credentials and bank evidence stay out of the projection. A public CPC reference may remain visible on a paid row. Full recipient details belong in the payment view.
+The public projection includes active members and former members with settlement facts. It orders rows by member code and gives review status priority over refund, due and settled states. Private reasons, provider identifiers, credentials and bank evidence stay out of the projection. Each friend’s details show all issued CPC references for that event, newest first across collection cycles, or “Chưa có” before first issuance. Closed references appear in gray, including paid and replaced requests. Full recipient details belong in the payment view.
 
 Check sharing and payment readiness on each page, data, stream and QR request. Unknown, private, disabled and temporarily blocked events return 404. Public responses disable caching, indexing and referrer forwarding. The host preview can fall back to a private breakdown. Revoking access cannot recall downloaded images.
 
@@ -127,7 +127,7 @@ Guard new settlements inside the write transaction. Test both payment and refund
 
 ### Test failures and coverage gaps
 
-**Unresolved test failure.** Integration runs before and after the folder reorganization each reported 44 failures, 34 passes and one skipped sandbox test. Many cases stopped at fixture sign-in with HTTP 500. Reproduce a single failure and inspect the test host exception before attributing it to production authentication. [Test host](../tests/Campuchia.IntegrationTests/Support/TestHost.cs)
+**Test environment.** In the restricted Windows sandbox, 44 integration tests failed, many at fixture sign-in with HTTP 500. The Release suite passed all 78 offline integration cases outside the sandbox. Compare environments if this recurs. [Test host](../tests/Campuchia.IntegrationTests/Support/TestHost.cs)
 
 | Missing regression coverage | What to verify |
 | --- | --- |

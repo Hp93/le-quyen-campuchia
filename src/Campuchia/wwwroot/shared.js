@@ -1,4 +1,4 @@
-import { byId } from "./breakdown.js";
+import { byId, element } from "./breakdown.js";
 import { renderFriend } from "./friend-view.js";
 
 import { paymentQr } from "./payment-qr.js";
@@ -11,9 +11,40 @@ let stream;
 let pending = false;
 let loading = false;
 let last;
+let celebrated = false;
 const qr = paymentQr((_, view) => {
   if (!view || JSON.stringify(view) !== last) refresh();
 });
+
+function celebrate() {
+  celebrated = true;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  const colors = ["#8055db", "#f6b835", "#ec648b", "#20b58b", "#568cef"];
+  const confetti = element("div", undefined, "friend-confetti");
+  confetti.setAttribute("aria-hidden", "true");
+  bill.append(confetti);
+  for (let i = 0; i < 48; i++) {
+    const piece = element("span");
+    piece.style.background = colors[i % colors.length];
+    confetti.append(piece);
+    const spread = (Math.random() - 0.5) * 92;
+    const height = 24 + Math.random() * 29;
+    const spin = (Math.random() < 0.5 ? -1 : 1) * (360 + Math.random() * 720);
+    const frames = [];
+    for (let step = 0; step <= 40; step++) {
+      const t = step / 40;
+      // Launch quickly, slow at the peak, then flutter down.
+      const rise = Math.min(t / 0.24, 1);
+      const fall = (t - 0.24) / 0.76;
+      const x = spread * (1 - (1 - t) ** 6) + 3 * t * Math.sin(16 * t + i);
+      const y = t < 0.24 ? -height * rise * (2 - rise) : -height + (height + 50) * fall ** 1.5;
+      frames.push({ transform: `translate(${x}vw, ${y}vh) rotate(${spin * t}deg) rotateX(${900 * t}deg)` });
+    }
+    piece.animate(frames, { duration: 1900 + Math.random() * 800, delay: Math.random() * 100, fill: "forwards" });
+  }
+  setTimeout(() => confetti.remove(), 2900);
+}
 
 function message(text, canRetry) {
   last = undefined;
@@ -51,6 +82,8 @@ async function refresh() {
         last = json;
       }
       bill.hidden = false;
+      if (view.status !== "complete") celebrated = false;
+      else if (!celebrated && !document.hidden) celebrate();
       notice.hidden = true;
       retry.hidden = true;
       if (!stream || stream.readyState === EventSource.CLOSED) {
