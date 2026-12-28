@@ -65,7 +65,7 @@ public sealed partial class SePay
             var uuid = Guid.Parse(item.GetProperty("bank_account_id").GetString()!).ToString("D");
 
             rows.Add(new(uuid, new(null, id, Field(item, "bank_brand_name"), Field(item, "account_number"),
-                Field(item, "transfer_type"), item.GetProperty("amount_in").GetInt64(), Field(item, "code"),
+                Field(item, "transfer_type"), item.GetProperty("amount_in").GetInt64(),
                 Field(item, "transaction_content"), Field(item, "reference_number"), Field(item, "transaction_date"),
                 !string.IsNullOrWhiteSpace(Field(item, "va_id")))));
         }

@@ -15,12 +15,27 @@ public sealed partial class Events
     {
         var request = context.Request;
 
-        var hasBody = request.ContentLength is > 0;
+        var key = request.Headers["X-QR-Key"];
 
-        if (!hasBody && context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
-            hasBody = await request.Body.ReadAsync(new byte[1], context.RequestAborted) != 0;
+        if (operation == "download")
+        {
+            if (request.ContentLength is not (> 0 and <= 128) ||
+                request.ContentType != "application/x-www-form-urlencoded")
+                return Results.BadRequest();
 
-        var result = CheckQr(context, code, memberCode, operation, hasBody);
+            var form = await request.ReadFormAsync(context.RequestAborted);
+
+            if (form.Count != 1)
+                return Results.BadRequest();
+
+            key = form["qrKey"];
+        }
+        else if (request.ContentLength is > 0 ||
+            context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true &&
+            await request.Body.ReadAsync(new byte[1], context.RequestAborted) != 0)
+            return Results.BadRequest();
+
+        var result = CheckQr(context, code, memberCode, operation, key);
 
         if (result.Error is not null)
             return result.Error;
@@ -46,14 +61,16 @@ public sealed partial class Events
             return Results.StatusCode(503);
         }
 
-        var current = CheckQr(context, code, memberCode, "image", hasBody);
+        var current = CheckQr(context, code, memberCode, operation, key);
 
-        return current.Error ?? Results.File(png, "image/png");
+        var filename = payment.Environment == "test" ? "campuchia-thu-nghiem.png" : "campuchia.png";
+
+        return current.Error ?? Results.File(png, "image/png", operation == "download" ? filename : null);
     }
 
 
     private (QrPayment? Payment, IResult? Error) CheckQr(HttpContext context, string code, string memberCode,
-        string operation, bool hasBody)
+        string operation, Microsoft.Extensions.Primitives.StringValues key)
     {
         using var connection = database.Open();
 
@@ -79,20 +96,24 @@ public sealed partial class Events
 
         var request = context.Request;
 
-        var key = request.Headers["X-QR-Key"];
-
         var validKey = key.Count == 1 && key[0] is { Length: 64 } value && value.All(char.IsAsciiHexDigitUpper);
 
-        if (!validKey || request.QueryString.HasValue || hasBody)
+        if (!validKey || request.QueryString.HasValue)
         {
-            logger.LogWarning("Payment QR returned HTTP 400. Key valid {ValidKey}, query present {HasQuery}, body present {HasBody}.",
-                validKey, request.QueryString.HasValue, hasBody);
+            logger.LogWarning("Payment QR returned HTTP 400. Key valid {ValidKey}, query present {HasQuery}.",
+                validKey, request.QueryString.HasValue);
 
             return (null, Results.BadRequest(new { code = "invalid_request" }));
         }
 
-        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site.ToString() is "cross-site" or "same-site" ||
-            request.Headers.TryGetValue("Origin", out var origin) &&
+        var site = request.Headers["Sec-Fetch-Site"].ToString();
+
+        var origin = request.Headers.Origin.ToString();
+
+        // The shared page's no-referrer policy sends Origin: null on form submissions.
+        var localDownload = operation == "download" && site == "same-origin" && origin == "null";
+
+        if (site is "cross-site" or "same-site" || !localDownload && origin.Length > 0 &&
             !string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase))
             return (null, Results.StatusCode(403));
 
@@ -114,17 +135,22 @@ public sealed partial class Events
             return (null, QrConflict("changed"));
 
         if (!offer.Issued)
-            tx.Execute("""
-                INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
-                    DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
-                VALUES (@p0,@p1,@p2,@p3,@p4,@p11,@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
-                """, eventId, memberId, offer.Version, offer.Payment.Reference, member.DueVnd, destination.Version,
-                destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
-                destination.BankAccountUuid, draft.CollectionCycle, destination.Environment);
+            IssueRequest(tx, draft, memberId, offer, destination);
 
         tx.Commit();
 
         return (offer.Payment, null);
+    }
+
+    private void IssueRequest(SqliteTransaction tx, Draft draft, long memberId, QrOffer offer, QrDestination destination)
+    {
+        tx.Execute("""
+            INSERT INTO PaymentRequests (EventId,MemberId,Version,Reference,Amount,Environment,
+                DestinationVersion,Bank,AccountNumber,Beneficiary,IssuedAt,BankAccountUuid,CollectionCycle)
+            VALUES (@p0,@p1,@p2,@p3,@p4,@p11,@p5,'TPBank',@p6,@p7,@p8,@p9,@p10)
+            """, draft.Id, memberId, offer.Version, offer.Payment.Reference, offer.Payment.Amount, destination.Version,
+            destination.AccountNumber, destination.Beneficiary, Database.Timestamp(utcClock.GetUtcNow().UtcDateTime),
+            destination.BankAccountUuid, draft.CollectionCycle, destination.Environment);
     }
 
     private Draft WithSharingState(SqliteTransaction tx, Draft draft, FriendView view) =>
@@ -135,7 +161,7 @@ public sealed partial class Events
         };
 
     private (FriendView View, QrDestination? Destination, string? Block) SharingView(
-        SqliteTransaction tx, Draft draft, FriendView view)
+        SqliteTransaction tx, Draft draft, FriendView view, bool issue = false)
     {
         if (draft.CompletedAt is not null || view.FriendsToPay == 0)
             return (view, null, null);
@@ -145,6 +171,8 @@ public sealed partial class Events
 
         var active = draft.Bill.Members.ToDictionary(row => row.Code);
 
+        var pending = new List<(long MemberId, QrOffer Offer)>();
+
         var members = view.Members.Select(member =>
         {
             if (!EligibleBalance(member) || !active.TryGetValue(member.Code, out var roster))
@@ -152,11 +180,23 @@ public sealed partial class Events
 
             var id = long.Parse(roster.Id, CultureInfo.InvariantCulture);
 
-            return member with { QrKey = Offer(tx, draft, id, member, destination)?.Payment.QrKey };
+            var offer = Offer(tx, draft, id, member, destination);
+
+            if (issue && offer is { Issued: false })
+                pending.Add((id, offer));
+
+            return member with
+            {
+                QrKey = offer?.Payment.QrKey,
+                PaymentReference = issue || offer is { Issued: true } ? offer?.Payment.Reference : null
+            };
         }).ToArray();
 
         if (members.Any(member => member.Status == "due" && member.QrKey is null))
             return (view, destination, "sharing_qr_unavailable");
+
+        foreach (var request in pending)
+            IssueRequest(tx, draft, request.MemberId, request.Offer, destination);
 
         return (view with { Members = members }, destination, null);
     }

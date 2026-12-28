@@ -6,6 +6,53 @@ namespace Campuchia.IntegrationTests;
 
 public sealed partial class PrivateEventTests
 {
+    [Fact]
+    public async Task CreditsOnlyTheUnambiguousIssuedReferenceContainedInTheMemo()
+    {
+        await using var host = new TestHost();
+
+        await host.InitializeAsync();
+
+        using var owner = await ReceivingTests.Owner(host);
+
+        using var guest = host.CreateClient();
+
+        await PublishBankEvent(owner, guest, includeSecondFriend: true);
+
+        var view = await SharedQr(guest);
+
+        var first = view.Members[1].PaymentReference;
+
+        var second = view.Members[2].PaymentReference;
+
+        Assert.Equal("CPCTAP100101", first);
+
+        Assert.Equal("CPCTAP100201", second);
+
+        var amount = (int)view.Members[1].DueVnd;
+
+        Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, "unrelated memo", "fixture-hmac",
+            amount: amount, extractedCode: first, transactionId: 81001));
+
+        Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, $"A{first}{second}Z", "fixture-hmac",
+            amount: amount, extractedCode: first, transactionId: 81002));
+
+        view = await SharedQr(guest);
+
+        Assert.Equal("due", view.Members[1].Status);
+
+        Assert.Equal("due", view.Members[2].Status);
+
+        Assert.Equal(HttpStatusCode.OK, await ReceivingTests.Deliver(guest, $"A{first}{first}Z", "fixture-hmac",
+            amount: amount, extractedCode: second, transactionId: 81003));
+
+        view = await SharedQr(guest);
+
+        Assert.Equal("paid", view.Members[1].Status);
+
+        Assert.Equal("due", view.Members[2].Status);
+    }
+
     [Theory]
     [InlineData(0, true, "test")]
     [InlineData(-1, false, "test")]
@@ -207,7 +254,8 @@ public sealed partial class PrivateEventTests
     }
 
 
-    private static async Task<Draft> PublishBankEvent(HttpClient owner, HttpClient guest, string environment = "test")
+    private static async Task<Draft> PublishBankEvent(HttpClient owner, HttpClient guest, string environment = "test",
+        bool includeSecondFriend = false)
     {
         var revision = await ReceivingTests.Configure(owner, "0012345678", "NGUYỄN VĂN AN", "fixture-bearer", "fixture-hmac", environment);
 
@@ -221,6 +269,9 @@ public sealed partial class PrivateEventTests
         var draft = await Create(owner, NewEvent("TAP1"));
 
         draft = await Change(owner, draft, new { revision = draft.Revision, kind = "addMember", name = "Lan" });
+
+        if (includeSecondFriend)
+            draft = await Change(owner, draft, new { revision = draft.Revision, kind = "addMember", name = "Minh" });
 
         draft = await AddExpense(owner, draft, "Bữa trưa", 620000, draft.Bill.Members.Select(member => member.Id).ToArray());
 
@@ -317,7 +368,7 @@ public sealed partial class PrivateEventTests
                 id = "dbaff5ab-9e90-4166-80f7-bdf95ed28ca9", bank_account_id = "52f9cca2-deed-4504-82f0-d405703ddd6b",
                 account_number = "0012345678", bank_brand_name = "TPBank", transfer_type = "in", amount_in = 310000,
                 transaction_date = time.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                code = "CPCTAP100101", transaction_content = "CPCTAP100101"
+                transaction_content = "BANK1CPCTAP100101X"
             } } : [];
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

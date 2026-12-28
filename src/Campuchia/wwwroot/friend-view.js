@@ -61,7 +61,12 @@ function memberBreakdown(member, hostDetail, showParticipants, owner, members) {
   total.classList.add("breakdown-total");
   detail.append(total);
   if (!member.isHost) {
-    detail.append(moneyLine("Đã trả sau hoàn tiền", member.netRepaidVnd));
+    detail.append(moneyLine("Đã trả", member.netRepaidVnd));
+    if (member.paymentReference) {
+      const reference = element("div", undefined, "line");
+      reference.append(element("span", "Mã tham chiếu"), element("b", member.paymentReference, "friend-reference"));
+      detail.append(reference);
+    }
     if (member.status === "review") {
       const review = element("div", undefined, "line breakdown-balance");
       review.append(element("span", "Trạng thái"), element("b", "Đang kiểm tra"));
@@ -112,22 +117,20 @@ function memberRow(member, hostDetail, owner, previous, members, openQr) {
   details.dataset.member = member.code;
   details.open = previous?.open ?? false;
   const summary = element("summary");
-  const initials = [...member.name.trim().split(/\s+/).at(-1)][0].toLocaleUpperCase("vi");
-  const avatar = element("span", initials, "member-avatar avatar-" + (parseInt(member.code, 36) % 5));
+  const avatar = element("span", undefined, "member-avatar");
+  avatar.append(icon(symbol ?? "done"));
   avatar.setAttribute("aria-hidden", "true");
   const label = element("span", undefined, "friend-member-name");
   const name = member.name + (owner && member.isHost ? " (Bạn)" : "");
   const title = element("span", name, owner && member.isHost ? "host-tag" : undefined);
   if (owner) title.append(element("span", " · " + member.code, "member-code"));
-  const badge = element("small", undefined, "friend-status");
-  if (symbol) badge.append(icon(symbol));
-  badge.append(document.createTextNode(text));
+  const badge = element("small", text, "friend-status");
   label.append(title, badge);
   summary.append(avatar, label, element("b", money(amount), "amount"), icon("down"));
   details.append(summary);
   row.append(details);
   if (openQr && member.qrKey) {
-    const qr = element("button", "Xem mã QR", "primary friend-qr icon-label");
+    const qr = element("button", "Mã QR", "primary friend-qr icon-label");
     qr.type = "button";
     qr.setAttribute("aria-label", qr.textContent + " · " + member.name + " · " + member.code);
     qr.prepend(icon("qr"));
@@ -193,8 +196,7 @@ export function renderFriend(container, view, heading = "h1", openQr) {
   meta.append(metadata(displayDate(view.date), "calendar"), metadata(view.activeMemberCount + " thành viên", "users"));
   const badge = element("p", undefined, "friend-event-status");
   renderEventStatus(badge, view.status);
-  header.append(badge,
-    element(heading, view.title, "wrap"), meta, art);
+  header.append(element(heading, view.title, "wrap"), badge, meta, art);
   const list = element("div", undefined, "friend-list");
   const pending = !view.friendsToPay && view.pendingReason ? " · " + pendingReasons[view.pendingReason] : "";
   const count = element("h2", undefined, "friend-count icon-label");

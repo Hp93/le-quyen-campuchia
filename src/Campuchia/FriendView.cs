@@ -54,6 +54,9 @@ public sealed record FriendMember(string Code, string Name, bool IsHost, long Sh
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? QrKey { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PaymentReference { get; init; }
+
     [JsonIgnore]
     public bool NeedsSettlementTracking { get; init; }
 }

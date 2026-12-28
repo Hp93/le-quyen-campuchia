@@ -263,7 +263,7 @@ For every member and expense, compare signed open dues with current shares less 
 
 ## PaymentRequests
 
-Each row records one [issued VietQR](E07/solution.md#request-identity-and-storage). The first successful explicit open saves the row. Listing a bill, showing an offer, checking status or downloading an existing image creates no row. Reopening an unchanged request returns its original details.
+Each row records one [payment request](E07/solution.md#request-identity-and-storage) for both direct transfers and VietQR. Publishing saves eligible requests. A shared bill read saves any missing replacements before returning their CPC references. Opening the QR reuses the same request.
 
 | Column | SQLite type | Purpose |
 | --- | --- | --- |

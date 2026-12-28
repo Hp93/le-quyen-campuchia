@@ -155,6 +155,9 @@ public static class CampuchiaApp
         qr.MapGet("/image", (HttpContext context, string code, string memberCode, Events store) =>
             store.PaymentQr(context, code, memberCode, "image"));
 
+        qr.MapPost("/download", (HttpContext context, string code, string memberCode, Events store) =>
+            store.PaymentQr(context, code, memberCode, "download"));
+
         var host = app.MapGroup("").RequireAuthorization();
 
         host.AddEndpointFilter(async (invocation, next) =>

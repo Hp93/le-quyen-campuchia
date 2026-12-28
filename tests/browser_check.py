@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
+import re
 import time
 import unicodedata
 import uuid
@@ -632,6 +633,7 @@ def check_qr_download(page, amount, reference, crc):
     with page.expect_download() as captured:
         page.get_by_role("button", name="Lưu ảnh").click()
     assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
+    assert captured.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     if args.decode_qr:
         from PIL import Image
         import zxingcpp
@@ -688,18 +690,35 @@ def check_payment_qr(browser):
     manage = owner.new_page()
     assert manage.goto(base + "/events/" + str(draft["id"])).ok
     manage.locator("#open-preview").click()
-    manage.get_by_role("button", name="Xem mã QR · Minh · 002").click()
+    manage.get_by_role("button", name="Mã QR · Minh · 002").click()
     expect(manage.locator(".payment-qr")).to_contain_text("CPCTAP100201")
+    image = manage.locator(".payment-qr img").element_handle()
+    calls = []
+    manage.on("request", lambda request: calls.append(request.url))
+    manage.wait_for_timeout(10500)
+    assert image.evaluate("(img) => img.isConnected")
+    assert not any("/qr/" in url for url in calls), calls
+    assert 2 <= calls.count(base + "/api/shared/TAP1") <= 3, calls
     manage.keyboard.press("Escape")
     expect(manage.locator(".payment-qr")).to_be_hidden()
-    expect(manage.get_by_role("button", name="Xem mã QR · Minh · 002")).to_be_focused()
+    expect(manage.get_by_role("button", name="Mã QR · Minh · 002")).to_be_focused()
     manage.keyboard.press("Escape")
 
-    contexts = [browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 740}) for _ in range(2)]
+    contexts = [
+        browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 740}),
+        browser.new_context(ignore_https_errors=True, viewport={"width": 360, "height": 440},
+                            is_mobile=True, has_touch=True),
+    ]
     pages = [context.new_page() for context in contexts]
     for page in pages:
         assert page.goto(base + "/s/TAP1").ok
-        page.get_by_role("button", name="Xem mã QR · Lan · 001").click()
+        lan = page.locator('[data-member="001"]')
+        expect(lan.locator(".friend-reference")).to_be_hidden()
+        lan.locator("summary").first.click()
+        expect(lan.locator(".friend-reference")).to_have_text("CPCTAP100101")
+        expect(page.locator(".friend-status svg")).to_have_count(0)
+        expect(page.locator(".friend-heading h1 + .friend-event-status")).to_be_visible()
+        page.get_by_role("button", name="Mã QR · Lan · 001").click()
         expect(page.locator(".payment-qr img")).to_be_visible()
         expect(page.locator(".payment-qr h2")).to_have_text("Thanh toán cho Lan")
         expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100101")
@@ -717,6 +736,29 @@ def check_payment_qr(browser):
         expect(page.locator(".qr-header").get_by_role("button", name="Đóng")).to_be_visible()
         expect(page.locator(".qr-footer").get_by_role("button", name="Đóng")).to_have_count(0)
         assert page.locator(".payment-qr").evaluate("(dialog) => dialog.scrollWidth <= dialog.clientWidth")
+    mobile = pages[1]
+    track = mobile.locator(".qr-scroll-track")
+    thumb = track.locator("div")
+    footer = mobile.locator(".qr-footer")
+    expect(track).to_be_visible()
+    expect(footer).not_to_be_in_viewport()
+    start = thumb.evaluate("(thumb) => thumb.style.transform")
+    mobile.locator(".qr-scroll").evaluate("(pane) => pane.scrollTop = pane.scrollHeight")
+    expect(footer).to_be_in_viewport()
+    expect(thumb).not_to_have_attribute("style", re.compile(re.escape(start)))
+    expect(mobile.locator(".qr-save-hint")).to_be_visible()
+    image_url = mobile.locator(".payment-qr img").get_attribute("src")
+    requests = []
+    mobile.on("request", lambda request: requests.append(request.url))
+    with mobile.expect_download(timeout=5000) as captured:
+        mobile.get_by_role("button", name="Lưu ảnh").tap()
+    assert captured.value.url == image_url and image_url.startswith("blob:")
+    assert not any("/qr/" in url for url in requests), requests
+    assert captured.value.suggested_filename == "campuchia-thu-nghiem.png"
+    assert captured.value.path().read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    mobile.set_viewport_size({"width": 360, "height": 1000})
+    expect(track).to_be_hidden()
+
     first = pages[0]
     first.get_by_role("button", name="Kiểm tra trạng thái").click()
     expect(first.locator(".payment-qr [role=status]")).to_have_text(
@@ -742,16 +784,20 @@ def check_payment_qr(browser):
     for page in pages:
         expect(page.locator(".payment-qr img")).to_have_count(0)
         expect(page.locator(".payment-qr [role=status]")).to_have_text("✓ Đã thanh toán")
-        expect(page.get_by_role("button", name="Xem mã QR · Lan · 001")).to_have_count(0)
+        expect(page.get_by_role("button", name="Mã QR · Lan · 001")).to_have_count(0)
+        expect(page.locator(".paid .friend-reference")).to_have_text("CPCTAP100101")
         page.get_by_role("button", name="Đóng", exact=True).click()
-        page.get_by_role("button", name="Xem mã QR · Minh · 002").click()
+        page.get_by_role("button", name="Mã QR · Minh · 002").click()
         expect(page.locator(".payment-qr")).to_contain_text("CPCTAP100201")
     check_qr_download(first, 310000, "CPCTAP100201", "350B")
+    old_key = first.request.get(base + "/api/shared/TAP1").json()["members"][2]["qrKey"]
     current = api.get(path).json()
     change = {"revision": current["revision"], "kind": "addExpense", "label": "Nước", "amount": 20000,
               "participantIds": [ids[2]]}
     preview = api.post(path + "/changes/preview", headers=auth, data=change).json()
     assert api.post(path + "/changes", headers={**auth, "X-Correction-Preview": preview["previewToken"]}, data=change).ok
+    stale = first.request.post(base + "/api/shared/TAP1/members/002/qr/download", form={"qrKey": old_key})
+    assert stale.status == 409
     for page in pages:
         expect(page.locator(".payment-qr img")).to_have_count(0)
         expect(page.locator(".payment-qr [role=status]")).to_contain_text("330.000")
