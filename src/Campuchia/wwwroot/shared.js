@@ -20,7 +20,7 @@ function celebrate() {
   celebrated = true;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-  const colors = ["#8055db", "#f6b835", "#ec648b", "#20b58b", "#568cef"];
+  const colors = ["var(--main)", "var(--gold)", "var(--purple)", "var(--lilac)"];
   const confetti = element("div", undefined, "friend-confetti");
   confetti.setAttribute("aria-hidden", "true");
   bill.append(confetti);

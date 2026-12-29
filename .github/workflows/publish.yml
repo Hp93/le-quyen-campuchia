@@ -16,6 +16,10 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: campuchia-ghcr-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
@@ -34,6 +38,7 @@ jobs:
         run: dotnet test Campuchia.slnx -c Release
 
       - name: Publish image and report digest
+        id: publish
         shell: bash
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,6 +68,7 @@ jobs:
 
           digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")"
           release="$image@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
           {
             printf '## Campuchia image\n\n'
@@ -77,3 +83,46 @@ jobs:
             printf 'Review database compatibility before deploying. Once the NAS deployment script is installed, run the following from the project directory.\n\n'
             printf '```sh\n./deploy.sh %s\n```\n' "$release"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the latest five GHCR releases
+        shell: python
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          owner, package = os.environ["GITHUB_REPOSITORY"].split("/")
+          endpoint = f"/users/{owner}/packages/container/{package.lower()}/versions"
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp", f"{endpoint}?per_page=100"
+          ]))
+          release_tag = re.compile(r"[0-9a-f]{40}-(amd64|arm64)")
+          previous = []
+          found_latest = False
+          for page in pages:
+              for version in page:
+                  tags = version["metadata"]["container"]["tags"]
+                  if "latest" in tags:
+                      if version["name"] != os.environ["PUBLISHED_DIGEST"]:
+                          raise SystemExit("The latest digest changed. Skipping cleanup.")
+                      found_latest = True
+                  elif any(release_tag.fullmatch(tag) for tag in tags):
+                      previous.append(version)
+
+          if not found_latest:
+              raise SystemExit("GHCR has not listed the new latest image. Skipping cleanup.")
+
+          # Keep latest plus four previous releases across both architectures.
+          # Untagged manifests may be dependencies of retained Buildx images.
+          previous.sort(key=lambda v: (v["created_at"], v["id"]), reverse=True)
+          for version in previous[4:]:
+              tags = version["metadata"]["container"]["tags"]
+              if not all(release_tag.fullmatch(tag) for tag in tags):
+                  print(f"Preserving additional tags: {tags}")
+                  continue
+              print(f"Deleting {tags} ({version['name']})", flush=True)
+              subprocess.run(["gh", "api", "--method", "DELETE", f"{endpoint}/{version['id']}"], check=True)
