@@ -1,0 +1,78 @@
+name: Publish Campuchia
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Synology platform (x86_64 = linux/amd64, aarch64 = linux/arm64)
+        type: choice
+        required: true
+        default: linux/amd64
+        options:
+          - linux/amd64
+          - linux/arm64
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ${{ inputs.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    env:
+      PLATFORM: ${{ inputs.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run release tests
+        run: dotnet test Campuchia.slnx -c Release
+
+      - name: Publish image and report digest
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$PLATFORM" in
+            linux/amd64|linux/arm64) ;;
+            *) echo "Unsupported platform: $PLATFORM" >&2; exit 1 ;;
+          esac
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$GITHUB_SHA-${PLATFORM#linux/}"
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          metadata="$RUNNER_TEMP/campuchia-build.json"
+
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          docker buildx build \
+            --platform "$PLATFORM" \
+            --file Dockerfile \
+            --label "org.opencontainers.image.source=$source_url" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image:$tag" \
+            --metadata-file "$metadata" \
+            --push .
+
+          digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")"
+          release="$image@$digest"
+
+          {
+            printf '## Campuchia image\n\n'
+            printf -- '- Source commit [%s](%s/commit/%s)\n' "$GITHUB_SHA" "$source_url" "$GITHUB_SHA"
+            printf -- '- Platform `%s`\n' "$PLATFORM"
+            printf -- '- Tag `%s:%s`\n' "$image" "$tag"
+            printf -- '- Digest `%s`\n' "$digest"
+            printf -- '- [SQLite migration notes and scripts for this commit](%s/tree/%s/src/Database/migrations)\n\n' "$source_url" "$GITHUB_SHA"
+            printf 'After authenticating the NAS to GHCR, verify that it can pull this image.\n\n'
+            printf '```sh\ndocker pull %s\n```\n\n' "$release"
+            printf 'Review database compatibility before deploying. Once the NAS deployment script is installed, run the following from the project directory.\n\n'
+            printf '```sh\n./deploy.sh %s\n```\n' "$release"
+          } >> "$GITHUB_STEP_SUMMARY"
