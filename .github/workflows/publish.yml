@@ -21,8 +21,6 @@ jobs:
     if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ${{ inputs.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
-    env:
-      PLATFORM: ${{ inputs.platform }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -39,21 +37,22 @@ jobs:
         shell: bash
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_PLATFORM: ${{ inputs.platform }}
         run: |
-          case "$PLATFORM" in
+          case "$IMAGE_PLATFORM" in
             linux/amd64|linux/arm64) ;;
-            *) echo "Unsupported platform: $PLATFORM" >&2; exit 1 ;;
+            *) echo "Unsupported platform: $IMAGE_PLATFORM" >&2; exit 1 ;;
           esac
 
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          tag="$GITHUB_SHA-${PLATFORM#linux/}"
+          tag="$GITHUB_SHA-${IMAGE_PLATFORM#linux/}"
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           metadata="$RUNNER_TEMP/campuchia-build.json"
 
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           unset GHCR_TOKEN
           docker buildx build \
-            --platform "$PLATFORM" \
+            --platform "$IMAGE_PLATFORM" \
             --file Dockerfile \
             --label "org.opencontainers.image.source=$source_url" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
@@ -67,7 +66,7 @@ jobs:
           {
             printf '## Campuchia image\n\n'
             printf -- '- Source commit [%s](%s/commit/%s)\n' "$GITHUB_SHA" "$source_url" "$GITHUB_SHA"
-            printf -- '- Platform `%s`\n' "$PLATFORM"
+            printf -- '- Platform `%s`\n' "$IMAGE_PLATFORM"
             printf -- '- Tag `%s:%s`\n' "$image" "$tag"
             printf -- '- Digest `%s`\n' "$digest"
             printf -- '- [SQLite migration notes and scripts for this commit](%s/tree/%s/src/Database/migrations)\n\n' "$source_url" "$GITHUB_SHA"
