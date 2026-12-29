@@ -96,14 +96,25 @@ public sealed class HostAccess(Database database, GoogleLogin google, ILogger<Ho
         return Results.Content($"""
             <!doctype html>
             <html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>Đăng nhập · Campuchia</title><link rel="stylesheet" href="/editor.css">
+            <title>Đăng nhập · Campuchia</title>
+            <meta name="theme-color" content="#f7f8fc">
+            <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+            <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+            <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+            <link rel="stylesheet" href="/editor.css">
             <main class="login panel">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">÷</span>Campuchia</div>
+              <div class="brand"><img src="/brand.svg" alt="">Campuchia</div>
               <h1>Đăng nhập cho chủ nhóm</h1>
               <p>Đăng nhập bằng Google để quản lý sự kiện của bạn.</p>
               <p role="alert" class="error">{HtmlEncoder.Default.Encode(message)}</p>
               {button}
-            </main></html>
+            </main>
+            <footer class="site-links">
+              <a href="/about">Giới thiệu</a>
+              <a href="/privacy">Chính sách quyền riêng tư</a>
+              <a href="/terms">Điều khoản sử dụng</a>
+            </footer>
+            </html>
             """, "text/html; charset=utf-8", statusCode: status);
     }
 

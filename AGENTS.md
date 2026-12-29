@@ -19,5 +19,7 @@ Apply these rules when writing or editing C# anywhere in this repository.
 
 ## UI layout
 
+- Follow the [Campuchia brand guidelines](branding/README.md) for all UI changes, including sign-in, host and guest pages. Reuse the palette variables in `src/Campuchia/wwwroot/editor.css` and keep the served logo and icons in sync with `branding/`.
+
 - Separate modal headers, bodies, and footers with consistent padding or margins. Consider a subtle border between these regions when it helps distinguish them.
 - In general, use whitespace to separate sections within body.

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="422" viewBox="0 0 1160 422" font-family="Segoe UI, sans-serif" fill="#20213b">
+<rect width="1160" height="422" fill="white"/>
+<text x="32" y="49" font-size="28" font-weight="700">Campuchia</text>
+<text x="1128" y="47" text-anchor="end" font-size="16" fill="#696c84">Logo concepts</text>
+<path stroke="#e5e4f1" d="M32 76H1128"/>
+<rect x="24" y="328" width="1112" height="68" rx="14" fill="#f6f5fc"/>
+<g font-size="14" font-weight="600" fill="#696c84"><text x="41" y="207">120 px</text><text x="48" y="367">16 px</text></g><defs><symbol id="logo0" viewBox="0 0 120 120" fill="#5946df"><path d="M102.43 102.43 A60 60 0 1 1 102.43 17.57 L81.21 38.79 A30 30 0 1 0 81.21 81.21Z"/><path fill="#ffc753" d="M71 60 108 24 Q132 60 108 96Z"/></symbol></defs>
+<text x="204" y="115" text-anchor="middle" font-size="13" font-weight="700" fill="#5946df">01</text>
+<use href="#logo0" x="144" y="142" width="120" height="120"/>
+<text x="204" y="300" font-size="16" text-anchor="middle" font-weight="600">Split C</text>
+<use href="#logo0" x="196" y="354" width="16" height="16"/><defs><symbol id="logo1" viewBox="0 0 120 120" fill="#5946df"><path d="M56 2 A58 58 0 1 0 118 64 H63 Q56 64 56 57Z"/><path fill="#ffc753" d="M64 0 Q114 6 120 56H64Z"/><path stroke="white" fill="none" stroke-width="10" stroke-linecap="round" d="M26 70 Q40 103 76 90"/></symbol></defs>
+<text x="370" y="115" text-anchor="middle" font-size="13" font-weight="700" fill="#5946df">02</text>
+<use href="#logo1" x="310" y="142" width="120" height="120"/>
+<text x="370" y="300" font-size="16" text-anchor="middle" font-weight="600">Happy Pie</text>
+<use href="#logo1" x="362" y="354" width="16" height="16"/><defs><symbol id="logo2" viewBox="0 0 120 120" fill="#5946df"><g transform="translate(60 60)"><path id="share" d="M-4 -59 Q-4 -60 -7 -59.6 A60 60 0 0 0 -54 26 Q-34 17 -4 -3 Q-14 -25 -4 -59Z"/><use href="#share" transform="rotate(120)" fill="#ffc753"/><use href="#share" transform="rotate(240)" fill="#9082f6"/></g></symbol></defs>
+<text x="536" y="115" text-anchor="middle" font-size="13" font-weight="700" fill="#5946df">03</text>
+<use href="#logo2" x="476" y="142" width="120" height="120"/>
+<text x="536" y="300" font-size="16" text-anchor="middle" font-weight="600">Shared Coin</text>
+<use href="#logo2" x="528" y="354" width="16" height="16"/><defs><symbol id="logo3" viewBox="0 0 120 120" fill="#5946df"><path d="M10 17Q10 4 23 4H62L44 56H60L42 112L28 101L15 114Q10 118 10 111Z"/><path fill="#ffc753" d="M110 17Q110 4 97 4H71L56 48H72L51 114L68 102L82 115L95 102L105 114Q110 118 110 111Z"/><g fill="#20213b"><circle cx="32" cy="42" r="6"/><circle cx="87" cy="42" r="6"/></g><path stroke="#20213b" stroke-width="7" fill="none" stroke-linecap="round" d="M33 69Q39 78 47 78 M68 78Q79 78 85 69"/></symbol></defs>
+<text x="702" y="115" text-anchor="middle" font-size="13" font-weight="700" fill="#5946df">04</text>
+<use href="#logo3" x="642" y="142" width="120" height="120"/>
+<text x="702" y="300" font-size="16" text-anchor="middle" font-weight="600">Split Receipt</text>
+<use href="#logo3" x="694" y="354" width="16" height="16"/><defs><symbol id="logo4" viewBox="0 0 120 120" fill="#5946df"><g transform="translate(60 62)"><g id="friend"><circle cy="-50" r="12"/><path d="M-24 -27 Q0 -43 24 -27" fill="none" stroke="#5946df" stroke-width="13" stroke-linecap="round"/></g><use href="#friend" transform="rotate(120)"/><use href="#friend" transform="rotate(240)"/><circle r="22" fill="#ffc753"/></g></symbol></defs>
+<text x="868" y="115" text-anchor="middle" font-size="13" font-weight="700" fill="#5946df">05</text>
+<use href="#logo4" x="808" y="142" width="120" height="120"/>
+<text x="868" y="300" font-size="16" text-anchor="middle" font-weight="600">Friends at a Table</text>
+<use href="#logo4" x="860" y="354" width="16" height="16"/><defs><symbol id="logo5" viewBox="0 0 120 120" fill="#5946df"><rect width="120" height="120" rx="32"/><g fill="#ffc753"><circle cx="60" cy="28" r="11"/><circle cx="60" cy="94" r="11"/></g><path d="M27 52 Q60 82 93 52" stroke="white" stroke-width="14" stroke-linecap="round" fill="none"/></symbol></defs>
+<text x="1034" y="115" text-anchor="middle" font-size="13" font-weight="700" fill="#5946df">06</text>
+<use href="#logo5" x="974" y="142" width="120" height="120"/>
+<text x="1034" y="300" font-size="16" text-anchor="middle" font-weight="600">Division Smile</text>
+<use href="#logo5" x="1026" y="354" width="16" height="16"/></svg>

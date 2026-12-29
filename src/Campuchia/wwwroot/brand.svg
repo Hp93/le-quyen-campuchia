@@ -1,1 +1,5 @@
-<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><path d="M18 2A18 18 0 1 0 38 22H21q-3 0-3-3z" fill="#6049ee"/><path d="M22 1v16q0 1 1 1h16A18 18 0 0 0 22 1Z" fill="#ffc753"/><path d="M9 23q4 9 14 8" stroke="white" stroke-width="3.2" stroke-linecap="round" fill="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <title>Campuchia</title>
+  <path fill="#5946DF" d="M102.43 102.43 A60 60 0 1 1 102.43 17.57 L81.21 38.79 A30 30 0 1 0 81.21 81.21Z"/>
+  <path fill="#FFC753" d="M71 60 108 24 Q132 60 108 96Z"/>
+</svg>
