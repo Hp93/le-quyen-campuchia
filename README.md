@@ -66,16 +66,6 @@ Choose **Sự kiện → Tạo sự kiện**. Campuchia uses your Google profile
 
 See the [database schema reference](document/database-schema.md) for tables, relationships and payment retry behavior.
 
-### Reset the development database
-
-Development databases use the latest schema. After a schema change, point `DataDirectory` to a fresh directory or stop the app and rename the old SQLite file to preserve it. The fresh database starts with empty accounts, events and payment history. A database with an older positive-only payment constraint can display pending refunds and will reject recording them because refunds are stored as negative entries.
-
-```powershell
-Rename-Item -LiteralPath 'src/Campuchia/App_Data/campuchia.db' -NewName 'campuchia.before-schema-change.db'
-```
-
-If you configured `DataDirectory`, use the database file in that directory. In Docker, use a fresh data volume. Restart the app to create the database from the current schema.
-
 ## Test SePay webhooks locally
 
 Campuchia uses SePay Test mode and the CLI to deliver signed sandbox transactions to localhost. No deployment, public URL or real transfer is needed. See the [receiving verification](document/solution.md#receiving-verification).
