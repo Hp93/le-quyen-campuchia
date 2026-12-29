@@ -287,11 +287,16 @@ a:hover { text-decoration: underline; }
   .expense .icon-tile { width: 37px; height: 37px; }
   #friend-preview-dialog form, #sharing-dialog form { padding: 12px; }
 }
-.login { width: min(410px, calc(100% - 32px)); margin: 12vh auto; padding: 28px; }
+.login { width: min(410px, calc(100% - 32px)); margin: 12vh auto 4vh; padding: 28px; }
 .login h1 { font-size: 26px; }
 .login .brand { height: 42px; }
 .login .error:empty, #g_id_onload { display: none; }
 .login p:not(.error) { color: var(--muted); }
+.site-links { justify-content: center; gap: 10px 22px; margin: 0 auto; padding: 12px 16px 32px; font-size: 14px; }
+.info-page .panel { padding: clamp(18px, 5vw, 44px); line-height: 1.65; overflow-wrap: anywhere; }
+.info-page h2 { margin: 1.5em 0 0; }
+.info-page p { margin: .75em 0 0; font-size: 16px; }
+.info-page a { text-decoration: underline; text-underline-offset: 3px; }
 .ledger { padding: 0; overflow: hidden; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 td, th { padding: 16px 12px; text-align: right; }

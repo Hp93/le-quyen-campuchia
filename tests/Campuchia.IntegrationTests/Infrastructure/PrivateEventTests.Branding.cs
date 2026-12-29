@@ -5,6 +5,29 @@ namespace Campuchia.IntegrationTests;
 public sealed partial class PrivateEventTests
 {
     [Fact]
+    public async Task GoogleAppPagesArePublicAndLinkToThePolicies()
+    {
+        using var guest = host.CreateClient();
+
+        foreach (var path in new[] { "/about", "/privacy", "/terms" })
+        {
+            using var response = await guest.GetAsync(path);
+
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+
+            var page = await response.Content.ReadAsStringAsync();
+
+            Assert.Contains("href=\"/privacy\"", page);
+
+            Assert.Contains("href=\"/terms\"", page);
+
+            Assert.Contains("mailto:contact@phamhung.vn", page);
+        }
+    }
+
+    [Fact]
     public async Task BrandAssetsArePublicOnSignInHostAndSharedPages()
     {
         using var guest = host.CreateClient();
@@ -28,6 +51,15 @@ public sealed partial class PrivateEventTests
         var editor = await owner.GetStringAsync("/");
 
         var shared = await guest.GetStringAsync("/s/LOGO");
+
+        foreach (var page in new[] { login, editor, shared })
+        {
+            Assert.Contains("href=\"/about\"", page);
+
+            Assert.Contains("href=\"/privacy\"", page);
+
+            Assert.Contains("href=\"/terms\"", page);
+        }
 
         foreach (var (path, type) in new[]
         {

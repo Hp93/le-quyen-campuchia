@@ -108,7 +108,13 @@ public sealed class HostAccess(Database database, GoogleLogin google, ILogger<Ho
               <p>Đăng nhập bằng Google để quản lý sự kiện của bạn.</p>
               <p role="alert" class="error">{HtmlEncoder.Default.Encode(message)}</p>
               {button}
-            </main></html>
+            </main>
+            <footer class="site-links">
+              <a href="/about">Giới thiệu</a>
+              <a href="/privacy">Chính sách quyền riêng tư</a>
+              <a href="/terms">Điều khoản sử dụng</a>
+            </footer>
+            </html>
             """, "text/html; charset=utf-8", statusCode: status);
     }
 
