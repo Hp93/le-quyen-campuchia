@@ -6,7 +6,6 @@ using Google.Apis.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -179,7 +178,7 @@ public sealed class TestHost : IAsyncLifetime
     }
 
 
-    private sealed class TestLogin(IConfiguration configuration) : GoogleLogin(configuration)
+    private sealed class TestLogin(GoogleSettings settings) : GoogleLogin(settings)
     {
         public override Task<GoogleJsonWebSignature.Payload> Verify(string credential) =>
             Task.FromResult(new GoogleJsonWebSignature.Payload

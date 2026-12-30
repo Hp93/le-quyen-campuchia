@@ -1,12 +1,14 @@
 # Campuchia · Technical design
 
-Read the [product rules and worked example](spec-v0.2.md) first. Use the [schema](database-schema.md) for columns, constraints and indexes, the [README](../README.md) for local setup and the [deployment guide](deploy-synology.md) for production.
+Read the [product rules and worked example](spec-v1.0.md) first. Use the [schema](database-schema.md) for columns, constraints and indexes, the [README](../README.md) for local setup and the [deployment guide](deploy-synology.md) for production.
 
 ## Runtime and boundaries
 
 One ASP.NET Core 10 process serves plain HTML, CSS and JavaScript, Minimal APIs, live updates and a background reconciliation worker. This keeps the NAS deployment small and lets the editor and payment flows share one C# calculator and SQLite database. The application assumes **one running instance**. Update subscriptions live in memory and startup marks unfinished reconciliation runs interrupted. Replication would require coordination for both.
 
-[Program.cs](../src/Campuchia/Program.cs) wires the services, proxy handling, error responses and route groups. [AssetEndpoints](../src/Campuchia/Infrastructure/AssetEndpoints.cs) explicitly lists public files. Register new modules there. The editor and shared HTML have their own access checks.
+[Program.cs](../src/Campuchia/Program.cs) assembles the app and maps route groups. [App configuration](../src/Campuchia/Configuration/AppConfiguration.cs) sets up storage, logging, request limits and proxy handling. [Host access](../src/Campuchia/Features/HostAccess/Configuration), [events](../src/Campuchia/Features/Events/Configuration) and [receiving](../src/Campuchia/Features/Receiving/Configuration) each register their own services.
+
+[Request middleware](../src/Campuchia/Infrastructure/Http/RequestMiddleware.cs) applies cache and privacy headers and translates exceptions into HTTP responses. Register public files in [AssetEndpoints](../src/Campuchia/Infrastructure/Http/AssetEndpoints.cs). The editor and shared HTML have their own access checks.
 
 | Entry point | Responsibility |
 | --- | --- |
@@ -67,7 +69,7 @@ The [browser](../src/Campuchia/wwwroot) treats server-sent events as refresh sig
 
 ## Receiving verification
 
-Store separate Test and Live profiles with one active per owner. Keep the 6–20 digit account number as text, masked by default. Protect the API token and webhook secret separately with ASP.NET Data Protection scoped by owner, environment and purpose. Preserve the key ring, certificate, password and old certificates through rotation. A database backup alone cannot recover protected credentials. [Key storage](../src/Campuchia/Features/Receiving/ReceivingKeys.cs)
+Store separate Test and Live profiles with one active per owner. Keep the 6–20 digit account number as text, masked by default. [ReceivingKeys](../src/Campuchia/Features/Receiving/ReceivingKeys.cs) protects the API token and webhook secret separately with ASP.NET Data Protection scoped by owner, environment and purpose. Preserve the [key ring and certificates](../src/Campuchia/Features/Receiving/Configuration/ReceivingKeyProtection.cs), including the password and old certificates through rotation. A database backup alone cannot recover protected credentials.
 
 Issuing a QR requires readable credentials, the linked account UUID and three current passes for the active revision. Reserve an attempt before provider I/O, release the database lock during the request and discard stale results.
 
@@ -116,8 +118,8 @@ Record new findings here with their impact, evidence and next action. Remove res
 
 | Issue | Impact and follow-up |
 | --- | --- |
-| Unresolved payment holds | An underpayment or eligible retired reference can block a member indefinitely, even after reopening. Add audited owner actions to record full settlement or return of uncredited funds. [Intended outcomes](spec-v0.2.md#incoming-transfers) |
-| Public link lifetime | Anyone who guesses the four-character code can see a shared bill. Completion leaves access enabled. Decide how long to retain events and whether public links should expire. [Sharing rules](spec-v0.2.md#create-and-share-an-event) |
+| Unresolved payment holds | An underpayment or eligible retired reference can block a member indefinitely, even after reopening. Add audited owner actions to record full settlement or return of uncredited funds. [Intended outcomes](spec-v1.0.md#incoming-transfers) |
+| Public link lifetime | Anyone who guesses the four-character code can see a shared bill. Completion leaves access enabled. Decide how long to retain events and whether public links should expire. [Sharing rules](spec-v1.0.md#create-and-share-an-event) |
 | Single-instance deployment | A second process would miss in-memory notifications and could mark another worker’s active scan interrupted. Coordinate subscriptions and worker ownership before scaling out. [Runtime](#runtime-and-boundaries) |
 | Bounded recovery | Outages beyond the configured lookback can leave older transfers unprocessed. Inspect truncated runs and verify missing transfers manually. [Reconciliation](#reconciliation) |
 

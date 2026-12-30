@@ -4,11 +4,11 @@ namespace Campuchia;
 
 internal sealed record QrDestination(long Version, string AccountNumber, string Beneficiary, string BankAccountUuid, string Environment);
 
-public sealed class ReceivingReadiness(IConfiguration configuration, IWebHostEnvironment hosting, ReceivingKeys keys)
+public sealed class ReceivingReadiness(GoogleSettings google, WebhookDelivery delivery, ReceivingKeys keys)
 {
     internal QrDestination? ForEvent(SqliteTransaction tx, long eventId)
     {
-        var email = configuration["Google:AllowedEmail"]?.Trim();
+        var email = google.AllowedEmail;
 
         if (string.IsNullOrEmpty(email))
             return null;
@@ -34,7 +34,7 @@ public sealed class ReceivingReadiness(IConfiguration configuration, IWebHostEnv
         return Passes(tx, profile.Owner, environment, profile.Revision,
             keys.IsReadable(profile.Owner, environment, "api", profile.Token),
             keys.IsReadable(profile.Owner, environment, "webhook", profile.Secret),
-            Receiving.Target(configuration, hosting, environment).Identity) ? profile.Destination : null;
+            delivery.Target(environment).Identity) ? profile.Destination : null;
     }
 
     internal static bool Passes(SqliteTransaction tx, long owner, string mode, long revision,

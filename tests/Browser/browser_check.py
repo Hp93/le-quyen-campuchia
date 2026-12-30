@@ -83,9 +83,9 @@ def check_access(browser):
 
 
 def run(page):
-    page.set_default_timeout(5000)
     login(page.context, "fixture-a")
     page.goto(base)
+    page.set_default_timeout(5000)
     errors = []
     posts = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -416,7 +416,7 @@ def check_sharing(browser):
     assert left.goto(shared).status == 404
     expect(copy).to_be_disabled()
     switch.press("Space")
-    expect(manage.locator("#sharing-error")).to_contain_text("Xác minh tài khoản nhận tiền thử nghiệm")
+    expect(manage.locator("#sharing-error")).to_have_text("Xác minh tài khoản nhận tiền đang chọn trước khi bật chia sẻ.")
     manage.locator("#sharing-qr-setup").click()
     expect(manage.locator("#receiving-summary")).to_be_visible()
     manage.locator("#receiving-close").click()
@@ -512,8 +512,14 @@ def check_sharing(browser):
     expect(manage.locator("#collect")).to_have_text("0 ₫")
     for viewer in (left, right):
         expect(viewer.locator(".friend-row.paid")).to_contain_text("Đã thanh toán")
-        expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đã hoàn tất")
         assert viewer.get_by_text("001845").count() == 0
+    # The last payment completes the event. Reopen it before correcting the expense.
+    expect(manage.locator("#event-lifecycle")).to_have_text("Mở lại sự kiện")
+    manage.locator("#event-lifecycle").click()
+    manage.locator("#lifecycle-confirm").click()
+    for viewer in (left, right):
+        expect(viewer.locator(".friend-event-status")).to_have_text("Đang diễn ra")
     manage.locator(".expense").first.click()
     manage.locator("#amount").fill("600000")
     manage.locator("#submit").click()

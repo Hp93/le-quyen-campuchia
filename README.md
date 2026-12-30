@@ -2,21 +2,34 @@
 
 Campuchia is a Vietnamese bill-sharing app. The host records expenses in VND, chooses who shared each one and can publish the current bill at a permanent event link.
 
-Start with the [product rules and worked bill](document/spec-v0.2.md), then read the [technical design](document/solution.md) and [known issues and technical debt](document/solution.md#known-issues-and-technical-debt). For production, follow the [Synology deployment runbook](document/deploy-synology.md).
+Start with the [product rules and worked bill](document/spec-v1.0.md), then read the [technical design](document/solution.md) and [known issues and technical debt](document/solution.md#known-issues-and-technical-debt). For production, follow the [Synology deployment runbook](document/deploy-synology.md).
 
 ## Code map
 
-[Program.cs](src/Campuchia/Program.cs) configures the web app and registers the feature endpoints. [Host access](src/Campuchia/Features/HostAccess/HostEndpoints.cs) handles Google sign-in and defines the group that requires a host session and CSRF validation for writes.
+[Program.cs](src/Campuchia/Program.cs) shows startup order and route groups. [App configuration](src/Campuchia/Configuration) covers storage, logging, request limits and the trusted proxy. Each feature keeps its service registrations and settings in its own `Configuration/` folder when needed.
 
 | Workflow | Start here |
 | --- | --- |
+| Sign in and protect host routes | [Host access](src/Campuchia/Features/HostAccess) handles Google sign-in, sessions and CSRF validation for writes. |
 | Calculate a bill | [Bills](src/Campuchia/Features/Bills) contains bill inputs, validation and the split calculation. |
 | Manage an event | [Events](src/Campuchia/Features/Events) handles drafts, lifecycle changes, corrections and the activity journal. |
 | Share a bill | [Sharing](src/Campuchia/Features/Events/Sharing) serves the public friend view and streams updates. |
 | Collect or record a payment | [Payments](src/Campuchia/Features/Events/Payments) issues VietQRs and applies manual payments, refunds and bank transfers to the event. |
 | Set up and receive bank transfers | [Receiving](src/Campuchia/Features/Receiving) verifies the receiving account. Its [SePay integration](src/Campuchia/Features/Receiving/SePay) passes incoming transfers from webhooks and reconciliation to event payments. |
 
-The [SQLite schema](src/Database/Schema.sql) and [schema reference](document/database-schema.md) describe the stored data. The [browser UI](src/Campuchia/wwwroot) contains the host editor and public friend page. The [test projects](tests) follow the same feature groups and share bill fixtures. See [Run the checks](#run-the-checks) for the test commands.
+The [SQLite schema](src/Database/Schema.sql) and [schema reference](document/database-schema.md) describe the stored data. The [test projects](tests) follow the same feature groups and share bill fixtures. See [Run the checks](#run-the-checks) for the test commands.
+
+### Browser UI
+
+| Folder in [wwwroot](src/Campuchia/wwwroot) | What lives here |
+| --- | --- |
+| [host](src/Campuchia/wwwroot/host) | The signed-in editor, manual payments and receiving settings. Start with `index.html` and `editor.js`. |
+| [guest](src/Campuchia/wwwroot/guest) | The shared bill page and live updates. Start with `shared.html` and `shared.js`. |
+| [common](src/Campuchia/wwwroot/common) | Styles, icons, bill breakdowns, friend views and QR controls used by both pages. |
+| [pages](src/Campuchia/wwwroot/pages) | About, privacy and terms pages. |
+| [images](src/Campuchia/wwwroot/images) | Brand artwork, favicons and the event illustration. |
+
+Register public files in [AssetEndpoints](src/Campuchia/Infrastructure/Http/AssetEndpoints.cs). [HostEndpoints](src/Campuchia/Features/HostAccess/HostEndpoints.cs) checks the session before serving the editor. [SharingEndpoints](src/Campuchia/Features/Events/Sharing/SharingEndpoints.cs) checks the event code before serving the guest page.
 
 ## Build and run locally
 

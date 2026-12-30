@@ -1,11 +1,10 @@
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace Campuchia;
 
-public sealed class ReceivingKeys(IConfiguration configuration, IWebHostEnvironment hosting)
+public sealed class ReceivingKeys(ReceivingKeyProtection protection)
 {
     private IDataProtectionProvider? provider;
 
@@ -36,53 +35,10 @@ public sealed class ReceivingKeys(IConfiguration configuration, IWebHostEnvironm
     {
         lock (this)
         {
-            provider ??= CreateProvider();
+            provider ??= protection.CreateProvider();
 
             return provider.CreateProtector("SePay credentials", owner.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 mode, purpose);
-        }
-    }
-
-    private IDataProtectionProvider CreateProvider()
-    {
-        try
-        {
-            var data = configuration["DataDirectory"] ?? Path.Combine(hosting.ContentRootPath, "App_Data");
-
-            var path = configuration["SePay:KeyDirectory"] ?? Path.Combine(data, "receiving-keys");
-
-            var certificatePath = configuration["SePay:KeyCertificate"];
-
-            var development = hosting.IsDevelopment() || hosting.IsEnvironment("Testing");
-
-            if (string.IsNullOrEmpty(certificatePath) && !development)
-                throw new CryptographicException("Receiving key protection is unavailable.");
-
-            return DataProtectionProvider.Create(new DirectoryInfo(path), options =>
-            {
-                options.SetApplicationName("Campuchia.Receiving." + hosting.EnvironmentName);
-
-                if (!string.IsNullOrEmpty(certificatePath))
-                {
-                    var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath,
-                        configuration["SePay:KeyCertificatePassword"]);
-
-                    options.ProtectKeysWithCertificate(certificate);
-
-                    var previous = configuration.GetSection("SePay:PreviousKeyCertificates").Get<string[]>() ?? [];
-
-                    options.UnprotectKeysWithAnyCertificate([certificate, .. previous.Select(file =>
-                        X509CertificateLoader.LoadPkcs12FromFile(file, configuration["SePay:KeyCertificatePassword"]))]);
-                }
-                else if (OperatingSystem.IsWindows())
-                {
-                    options.ProtectKeysWithDpapi();
-                }
-            });
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
-        {
-            throw new CryptographicException("Receiving key protection is unavailable.");
         }
     }
 }

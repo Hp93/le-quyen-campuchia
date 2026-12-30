@@ -4,6 +4,45 @@ namespace Campuchia.IntegrationTests;
 
 public sealed partial class PrivateEventTests
 {
+    [Theory]
+    [InlineData("/host/index.html")]
+    [InlineData("/guest/shared.html")]
+    [InlineData("/shared.html")]
+    public async Task PageFilesCannotBypassHostOrSharingChecks(string path)
+    {
+        using var guest = host.CreateClient();
+
+        using var response = await guest.GetAsync(path);
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/host/editor.js")]
+    [InlineData("/host/payments.js")]
+    [InlineData("/host/receiving.js")]
+    [InlineData("/guest/shared.js")]
+    [InlineData("/common/breakdown.js")]
+    [InlineData("/common/friend-view.js")]
+    [InlineData("/common/icons.js")]
+    [InlineData("/common/payment-qr.js")]
+    public async Task BrowserModulesRemainAvailableAtTheirOriginalUrls(string path)
+    {
+        using var guest = host.CreateClient();
+
+        using var response = await guest.GetAsync(path);
+
+        response.EnsureSuccessStatusCode();
+
+        Assert.Equal("text/javascript", response.Content.Headers.ContentType?.MediaType);
+
+        var module = await response.Content.ReadAsStringAsync();
+
+        Assert.NotEmpty(module);
+
+        Assert.Equal(module, await guest.GetStringAsync("/" + Path.GetFileName(path)));
+    }
+
     [Fact]
     public async Task GoogleAppPagesArePublicAndLinkToThePolicies()
     {

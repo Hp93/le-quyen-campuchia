@@ -22,7 +22,7 @@ internal static class HostEndpoints
             return await next(invocation);
         });
 
-        var shell = Path.Combine(app.Environment.WebRootPath, "index.html");
+        var shell = Path.Combine(app.Environment.WebRootPath, "host", "index.html");
 
         host.MapGet("/", () => Results.File(shell, "text/html"));
 

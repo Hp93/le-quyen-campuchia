@@ -1,7 +1,7 @@
-import { byId, element } from "./breakdown.js";
-import { renderFriend } from "./friend-view.js";
+import { byId, element } from "../common/breakdown.js";
+import { renderFriend } from "../common/friend-view.js";
 
-import { paymentQr } from "./payment-qr.js";
+import { paymentQr } from "../common/payment-qr.js";
 
 const path = "/api/shared/" + location.pathname.split("/")[2];
 const bill = byId("shared-bill");

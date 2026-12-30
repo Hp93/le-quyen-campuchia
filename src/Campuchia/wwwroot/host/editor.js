@@ -1,7 +1,7 @@
-import { paymentQr } from "./payment-qr.js";
-import { byId, element, money, moneyLine, renderExpenses } from "./breakdown.js";
-import { displayDate, displayUpdateTime, memberRows, renderEventStatus, renderFriend } from "./friend-view.js";
-import { icon } from "./icons.js";
+import { paymentQr } from "../common/payment-qr.js";
+import { byId, element, money, moneyLine, renderExpenses } from "../common/breakdown.js";
+import { displayDate, displayUpdateTime, memberRows, renderEventStatus, renderFriend } from "../common/friend-view.js";
+import { icon } from "../common/icons.js";
 import { setupPayments } from "./payments.js";
 import { setupReceiving } from "./receiving.js";
 

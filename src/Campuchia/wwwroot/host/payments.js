@@ -1,4 +1,4 @@
-import { byId, element, money, moneyLine } from "./breakdown.js";
+import { byId, element, money, moneyLine } from "../common/breakdown.js";
 
 const clock = new Intl.DateTimeFormat("vi-VN", {
   dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh"

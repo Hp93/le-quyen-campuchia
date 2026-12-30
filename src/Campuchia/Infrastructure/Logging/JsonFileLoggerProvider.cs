@@ -3,11 +3,6 @@ using Microsoft.Extensions.Options;
 
 namespace Campuchia;
 
-internal sealed class JsonFileLogOptions
-{
-    public LogLevel MinimumLevel { get; set; } = LogLevel.Warning;
-}
-
 internal sealed class JsonFileLoggerProvider(string directory, IOptionsMonitor<JsonFileLogOptions> options,
     TimeProvider clock) : ILoggerProvider
 {

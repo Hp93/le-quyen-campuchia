@@ -3,27 +3,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Campuchia;
 
-internal sealed class ReconciliationOptions
-{
-    public ReconciliationOptions(IConfiguration configuration)
-    {
-        var interval = configuration["SePay:ReconciliationIntervalMinutes"];
-
-        var minutes = interval is null ? 480 : int.TryParse(interval, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
-            && parsed is > 0 and <= (int)(uint.MaxValue / 60_000) ? parsed : throw new InvalidOperationException("Invalid SePay reconciliation interval.");
-
-        Interval = TimeSpan.FromMinutes(minutes);
-
-        var lookback = configuration["SePay:ReconciliationLookbackHours"];
-
-        LookbackHours = lookback is null ? 48 : int.TryParse(lookback, NumberStyles.None, CultureInfo.InvariantCulture, out var hours)
-            && hours is > 0 and <= 876000 ? hours : throw new InvalidOperationException("Invalid SePay reconciliation lookback.");
-    }
-
-    public TimeSpan Interval { get; }
-    public int LookbackHours { get; }
-}
-
 public sealed class ReconciliationWake
 {
     private readonly SemaphoreSlim ready = new(0, 1);
@@ -56,7 +35,7 @@ public sealed class ReconciliationWake
     }
 }
 
-internal sealed class Reconciliation(Database database, IConfiguration configuration, TimeProvider clock, SePay provider,
+internal sealed class Reconciliation(Database database, GoogleSettings google, TimeProvider clock, SePay provider,
     Events events, ShareUpdates updates, ReceivingKeys keys, ReconciliationWake wake,
     ReconciliationOptions options, ILogger<Reconciliation> logger) : BackgroundService
 {
@@ -279,7 +258,7 @@ internal sealed class Reconciliation(Database database, IConfiguration configura
           AND (SELECT count(*) FROM Accounts WHERE Provider='Google' AND Email=@p0 COLLATE NOCASE)=1
         """, row => new Profile(row.GetInt64(0), row.GetInt64(1), row.IsDBNull(2) ? null : row.GetString(2),
             row.IsDBNull(3) ? null : (byte[])row[3], row.GetString(4), row.GetBoolean(5)),
-        (object?)configuration["Google:AllowedEmail"]?.Trim() ?? DBNull.Value).SingleOrDefault();
+        (object?)google.AllowedEmail ?? DBNull.Value).SingleOrDefault();
 
     private static bool Matches(Profile? current, Profile expected) =>
         current is { Active: true } && current.Owner == expected.Owner && current.Revision == expected.Revision &&

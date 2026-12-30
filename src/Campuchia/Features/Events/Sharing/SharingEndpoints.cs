@@ -5,7 +5,7 @@ internal static class SharingEndpoints
     internal static void Map(WebApplication app)
     {
         app.MapGet("/s/{code}", (string code, Events store) => store.SharedId(code).HasValue
-            ? Results.File(Path.Combine(app.Environment.WebRootPath, "shared.html"), "text/html; charset=utf-8")
+            ? Results.File(Path.Combine(app.Environment.WebRootPath, "guest", "shared.html"), "text/html; charset=utf-8")
             : Results.Content("""
                 <!doctype html>
                 <html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

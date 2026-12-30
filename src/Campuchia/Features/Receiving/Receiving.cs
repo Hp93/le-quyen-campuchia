@@ -1,16 +1,20 @@
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using QRCoder;
 
 namespace Campuchia;
 
-public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay,
-    IConfiguration configuration, IWebHostEnvironment hosting, TimeProvider clock, ILogger<Receiving> logger, ShareUpdates updates,
+public sealed partial class Receiving(Database database, ReceivingKeys keys, SePay sePay,
+    GoogleSettings google, WebhookDelivery delivery, TimeProvider clock, ILogger<Receiving> logger, ShareUpdates updates,
     Events events, ReconciliationWake reconciliation)
 {
     private static readonly string[] Modes = ["test", "live"];
+
+
+    private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
+
+
+    #region Receiving settings
 
     public IResult Get(long owner)
     {
@@ -20,7 +24,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         var settings = Settings(tx, owner);
 
-        var target = Target(settings.Environment);
+        var target = delivery.Target(settings.Environment);
 
         tx.Execute("""
             DELETE FROM ReceivingChecks WHERE AccountId=@p0 AND Environment=@p1 AND Kind='webhook' AND Target IS NOT @p2
@@ -164,251 +168,10 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
         return Results.Ok(snapshot);
     }
 
-    public IResult Confirm(long owner, RecipientConfirmation input)
-    {
-        using var connection = database.Open();
+    #endregion
 
-        using var tx = connection.BeginTransaction(deferred: false);
 
-        if (Guard(tx, owner, new(input.Revision, input.Environment)) is { } conflict)
-            return conflict;
-
-        var check = Checks(tx, owner, input.Environment).GetValueOrDefault("recipient");
-
-        if (check is not { State: "awaiting_confirmation" } || check.AttemptId != input.AttemptId)
-            return Conflict(tx, owner);
-
-        tx.Execute("""
-            UPDATE ReceivingChecks SET State='passed', Reason=NULL, Evidence='owner_confirmed', ConfirmedBy=@p0, FinishedAt=@p3
-            WHERE AccountId=@p0 AND Environment=@p1 AND AttemptId=@p2
-            """, owner, input.Environment, input.AttemptId, Now);
-
-        var snapshot = Snapshot(tx, owner);
-
-        CommitAndNotify(tx, owner);
-
-        return Results.Ok(snapshot);
-    }
-
-    public async Task<IResult> Run(long owner, ReceivingRequest request, bool api, CancellationToken cancellation)
-    {
-        using var connection = database.Open();
-
-        var kind = api ? "api" : "recipient";
-
-        var attempt = Guid.NewGuid().ToString("N");
-
-        Profile profile;
-
-        string token;
-
-        using (var tx = connection.BeginTransaction(deferred: false))
-        {
-            if (Guard(tx, owner, request) is { } conflict)
-                return conflict;
-
-            profile = RequireRecipient(ReadProfile(tx, owner, request.Environment));
-
-            token = keys.Open(owner, profile.Environment, "api", profile.Token)
-                ?? throw new BillError("apiToken", "token_required");
-
-            var checks = Checks(tx, owner, profile.Environment);
-
-            if (checks.Values.Any(c => c.Kind != "webhook" && (c.State == "pending" ||
-                c.Reason == "rate_limited" && c.Deadline > Now)))
-                return Conflict(tx, owner);
-
-            Start(tx, owner, request, kind, attempt, Now + 10, null);
-
-            if (api)
-                StartDelivery(tx, owner, request, profile);
-
-            CommitAndNotify(tx, owner);
-        }
-
-        var result = await sePay.Find(profile.Environment, token, profile.Number!, cancellation);
-
-        using (var tx = connection.BeginTransaction(deferred: false))
-        {
-            var check = Checks(tx, owner, profile.Environment).GetValueOrDefault(kind);
-
-            if (Settings(tx, owner).Revision != request.Revision || check?.AttemptId != attempt ||
-                check.State is not ("pending" or "expired"))
-                return Conflict(tx, owner);
-
-            if (check.State == "expired" && result.Reason != "provider_unavailable")
-                return Conflict(tx, owner);
-
-            var reason = result.Reason;
-
-            var supplied = !string.IsNullOrWhiteSpace(result.Holder);
-
-            var mismatch = supplied && !string.Equals(Name(profile.Beneficiary!), Name(result.Holder!), StringComparison.OrdinalIgnoreCase);
-
-            var state = check.State == "expired" ? "expired"
-                : reason is not null || !api && mismatch ? "failed"
-                : api || supplied ? "passed" : "awaiting_confirmation";
-
-            var evidence = !api && state == "passed" ? "provider_matched" : null;
-
-            reason ??= !api && mismatch ? "name_mismatch" : !api && !supplied ? "name_missing" : null;
-
-            tx.Execute("""
-                UPDATE ReceivingChecks SET State=@p3, Reason=@p4, Evidence=@p5, FinishedAt=@p6, Deadline=@p7
-                WHERE AccountId=@p0 AND Environment=@p1 AND Kind=@p2
-                """, owner, profile.Environment, kind, state, Db(reason), Db(evidence), Now,
-                result.RetryAfter?.ToUnixTimeSeconds() ?? check.Deadline);
-
-            var accessFailed = reason is "account_missing" or "unusable_link" or "invalid_token" or "api_forbidden"
-                or "account_inactive" or "account_type" or "account_connection" or "account_va_only";
-
-            if (api && (mismatch || accessFailed))
-                ClearPass(tx, owner, profile.Environment, "recipient");
-
-            if (!api && accessFailed)
-                ClearPass(tx, owner, profile.Environment, "api");
-
-            if (state is ("passed" or "awaiting_confirmation") && result.BankAccountUuid is { } uuid)
-            {
-                var old = tx.Query("SELECT BankAccountUuid FROM ReceivingProfiles WHERE AccountId=@p0 AND Environment=@p1",
-                    row => row.IsDBNull(0) ? null : row.GetString(0), owner, request.Environment).Single();
-
-                if (old is not null && old != uuid)
-                {
-                    tx.Execute("UPDATE ReceivingSettings SET DestinationVersion=DestinationVersion+1 WHERE AccountId=@p0", owner);
-
-                    tx.Execute("""
-                        UPDATE PaymentRequests SET ClosedAt=@p1,CloseReason='destination_changed'
-                        WHERE ClosedAt IS NULL AND EventId IN (SELECT EventId FROM Events WHERE AccountId=@p0)
-                        """, owner, Database.Timestamp(clock.GetUtcNow().UtcDateTime));
-
-                    ClearPass(tx, owner, profile.Environment, api ? "recipient" : "api");
-
-                    ClearPass(tx, owner, profile.Environment, "webhook");
-                }
-
-                tx.Execute("UPDATE ReceivingProfiles SET BankAccountUuid=@p2 WHERE AccountId=@p0 AND Environment=@p1",
-                    owner, request.Environment, uuid);
-            }
-
-            var snapshot = Snapshot(tx, owner);
-
-            CommitAndNotify(tx, owner);
-
-            if (state == "passed")
-                reconciliation.Signal();
-
-            logger.Log(state is "failed" or "expired" ? LogLevel.Warning : LogLevel.Information,
-                "SePay receiving check {Check} in {Environment} ended as {State}. Reason {Reason}. AttemptId {AttemptId}. TraceId {TraceId}",
-                kind, profile.Environment, state, reason, attempt, System.Diagnostics.Activity.Current?.TraceId.ToString());
-
-            return Results.Ok(snapshot);
-        }
-    }
-
-    public IResult Accept(string environment, IHeaderDictionary headers, byte[] body)
-    {
-        using var connection = database.Open();
-
-        using var tx = connection.BeginTransaction(deferred: false);
-
-        var email = configuration["Google:AllowedEmail"]?.Trim();
-
-        var owners = tx.Query("SELECT AccountId FROM Accounts WHERE Provider='Google' AND Email=@p0 COLLATE NOCASE",
-            r => r.GetInt64(0), Db(email));
-
-        if (owners.Count != 1)
-            return RejectWebhook(environment, "owner_unavailable");
-
-        var owner = owners[0];
-
-        if (Settings(tx, owner).Environment != environment)
-            return RejectWebhook(environment, "environment_inactive");
-
-        var target = Target(environment);
-
-        if (target.Url is null)
-            return RejectWebhook(environment, "callback_target_unconfigured");
-
-        var profile = ReadProfile(tx, owner, environment);
-
-        var secret = keys.Open(owner, environment, "webhook", profile.Secret);
-
-        if (secret is null)
-            return RejectWebhook(environment, "webhook_secret_missing");
-
-        if (ReceivingWebhook.AuthenticationFailure(headers, body, secret, Now) is { } failure)
-            return RejectWebhook(environment, failure);
-
-        var notification = ReceivingWebhook.Parse(body);
-
-        var memo = notification.Content?.Trim();
-
-        var check = Checks(tx, owner, environment).GetValueOrDefault("webhook");
-
-        if (notification.Id > 0 && tx.Number("""
-            SELECT 1 FROM WebhookProbes WHERE Environment=@p0 AND SePayId=@p1
-            UNION ALL SELECT 1 FROM BankReceipts WHERE Environment=@p0 AND WebhookTransactionId=@p1 LIMIT 1
-            """, environment, notification.Id) is not null)
-            return Results.Ok(new { success = true });
-
-        var changed = false;
-
-        if (check is { State: "pending" } && check.Target == target.Identity &&
-            notification is { Id: > 0, Direction: "in", Amount: > 0 } &&
-            (environment == "live" || notification.Amount == 1000) && notification.Number == profile.Number &&
-            string.Equals(notification.Bank, "TPBank", StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrEmpty(memo) && (string.IsNullOrWhiteSpace(notification.Code) || notification.Code == memo))
-        {
-            var accepted = tx.Number("""
-                UPDATE OR IGNORE WebhookProbes SET SePayId=@p2, ReceivedAt=@p3
-                WHERE AttemptId=@p0 AND Code=@p1 AND Deadline>@p3 AND SePayId IS NULL RETURNING 1
-                """, check.AttemptId, memo, notification.Id, Now);
-
-            changed = accepted == 1;
-
-            if (changed)
-                tx.Execute("""
-                    UPDATE ReceivingChecks SET State='passed',FinishedAt=@p1 WHERE AttemptId=@p0
-                    """, check.AttemptId, Now);
-        }
-
-        if (changed)
-            CommitAndNotify(tx, owner);
-        else
-        {
-            var payment = new BankObservation(notification.Id, null, notification.Bank, notification.Number,
-                notification.Direction, notification.Amount, notification.Content,
-                notification.Reference, notification.Date, !string.IsNullOrWhiteSpace(notification.SubAccount));
-
-            if (notification.Id <= 0 || notification.Amount <= 0 || notification.Direction is not ("in" or "out") ||
-                string.IsNullOrWhiteSpace(notification.Bank) || string.IsNullOrWhiteSpace(notification.Number) || payment.BookingTime is null)
-                return Diagnostic(notification.Code) || Diagnostic(notification.Content)
-                    ? Results.Ok(new { success = true }) : Results.BadRequest();
-
-            var (_, eventId) = events.ApplyBankPayment(tx, owner, environment, payment);
-
-            tx.Commit();
-
-            if (eventId is long id)
-                updates.Notify(id);
-        }
-
-        return Results.Ok(new { success = true });
-    }
-
-
-    private static bool Diagnostic(string? text) => text is not null &&
-        System.Text.RegularExpressions.Regex.IsMatch(text, @"CPC[A-Z0-9]{4}000[A-Z0-9]{2}",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-
-    private IResult RejectWebhook(string environment, string reason)
-    {
-        logger.LogWarning("SePay webhook returned HTTP 401 in {Environment}. Reason {Reason}.", environment, reason);
-
-        return Results.Unauthorized();
-    }
+    #region Profile and verification state
 
     private void CommitAndNotify(SqliteTransaction tx, long owner)
     {
@@ -421,9 +184,6 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             updates.Notify(id);
     }
 
-
-    private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
-
     private object Snapshot(SqliteTransaction tx, long owner)
     {
         var settings = Settings(tx, owner);
@@ -432,7 +192,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
         var checks = Checks(tx, owner, profile.Environment);
 
-        var target = Target(profile.Environment);
+        var target = delivery.Target(profile.Environment);
 
         var tokenReadable = keys.IsReadable(owner, profile.Environment, "api", profile.Token);
 
@@ -459,7 +219,7 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
             {
                 var saved = ReadProfile(tx, owner, mode);
 
-                var destination = Target(mode);
+                var destination = delivery.Target(mode);
 
                 return new { hasApiToken = saved.Token is not null, hasWebhookSecret = saved.Secret is not null,
                     callbackUrl = destination.Url, deliveryMode = destination.Mode };
@@ -510,45 +270,6 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                 ? c with { State = "expired", FinishedAt = c.Deadline, Reason = c.Kind == "webhook" ? "delivery_timeout" : "provider_unavailable" }
                 : c).ToDictionary(c => c.Kind);
 
-    private void StartDelivery(SqliteTransaction tx, long owner, ReceivingRequest request, Profile profile)
-    {
-        var target = Target(profile.Environment);
-
-        if (target.Identity is null || !keys.IsReadable(owner, profile.Environment, "webhook", profile.Secret))
-            return;
-
-        var attempt = Guid.NewGuid().ToString("N");
-
-        var deadline = Now + 300;
-
-        for (var i = 0; i < 10; i++)
-        {
-            var code = "CPC" + RandomCode(4) + "000" + RandomCode(2);
-
-            if (tx.Number("""
-                INSERT INTO WebhookProbes (AttemptId,Code,AccountId,Environment,Revision,Deadline)
-                VALUES (@p0,@p1,@p2,@p3,@p4,@p5) ON CONFLICT(Code) DO NOTHING RETURNING 1
-                """, attempt, code, owner, profile.Environment, request.Revision, deadline) == 1)
-            {
-                Start(tx, owner, request, "webhook", attempt, deadline, target.Identity);
-
-                return;
-            }
-        }
-
-        throw new InvalidOperationException("Could not allocate a diagnostic code.");
-    }
-
-    private void Start(SqliteTransaction tx, long owner, ReceivingRequest request, string kind, string attempt,
-        long deadline, string? target) =>
-        tx.Execute("""
-            INSERT INTO ReceivingChecks (AccountId,Environment,Kind,Revision,AttemptId,State,Target,StartedAt,Deadline)
-            VALUES (@p0,@p1,@p2,@p3,@p4,'pending',@p5,@p6,@p7)
-            ON CONFLICT(AccountId,Environment,Kind) DO UPDATE SET Revision=excluded.Revision,
-                AttemptId=excluded.AttemptId,State='pending',Reason=NULL,Evidence=NULL,ConfirmedBy=NULL,
-                Target=excluded.Target,StartedAt=excluded.StartedAt,Deadline=excluded.Deadline,FinishedAt=NULL
-            """, owner, request.Environment, kind, request.Revision, attempt, Db(target), Now, deadline);
-
     private void CheckReuse(SqliteTransaction tx, long owner, Profile profile, string? token, string? secret)
     {
         foreach (var mode in Modes)
@@ -567,22 +288,6 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
                 mode != profile.Environment && secret == oldSecret))
                 throw new BillError("webhookSecret", "credential_reused");
         }
-    }
-
-    private DeliveryTarget Target(string mode) => Target(configuration, hosting, mode);
-
-    internal static DeliveryTarget Target(IConfiguration configuration, IWebHostEnvironment hosting, string mode)
-    {
-        var publicOrigin = Origin(configuration["SePay:PublicOrigin"], loopback: false);
-
-        if (publicOrigin is not null)
-            return new("direct", $"{publicOrigin}/api/webhooks/sepay/{mode}");
-
-        if (mode == "test" && hosting.IsDevelopment() && string.IsNullOrWhiteSpace(configuration["SePay:PublicOrigin"]) &&
-            Origin(configuration["SePay:LoopbackOrigin"] ?? "https://localhost:56241", loopback: true) is { } local)
-            return new("cli", $"{local}/api/webhooks/sepay/test");
-
-        return new("unconfigured", null);
     }
 
     private IResult? Guard(SqliteTransaction tx, long owner, ReceivingRequest request, bool switchMode = false)
@@ -627,16 +332,12 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
         return value;
     }
 
-    private static string? Origin(string? value, bool loopback) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.IsLoopback == loopback &&
-        uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 && uri.AbsolutePath == "/"
-            ? uri.GetLeftPart(UriPartial.Authority) : null;
+    #endregion
 
-    private static string RandomCode(int length) => RandomNumberGenerator.GetString("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", length);
+
+    #region Stored values
 
     private static DateTimeOffset Instant(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix);
-
-    private static string Name(string name) => Regex.Replace(name.Trim().Normalize(), @"\s+", " ");
 
     private static object Db(object? value) => value ?? DBNull.Value;
 
@@ -649,23 +350,12 @@ public sealed class Receiving(Database database, ReceivingKeys keys, SePay sePay
 
     private sealed record Profile(string Environment, string? Beneficiary, string? Number, byte[]? Token, byte[]? Secret);
 
-    internal sealed record DeliveryTarget(string Mode, string? Url)
-    {
-        public string? Identity => Url is null ? null : $"{Mode}|{Url}";
-    }
-
     private sealed record Check(string Kind, string AttemptId, string State, string? Reason, string? Evidence,
         string? Target, long StartedAt, long Deadline, long? FinishedAt);
 
     private sealed record CheckView(string State, string? Reason = null, string? AttemptId = null,
         DateTimeOffset? StartedAt = null, DateTimeOffset? FinishedAt = null, string? Evidence = null,
         string? Code = null, DateTimeOffset? ExpiresAt = null, DateTimeOffset? RetryAfter = null);
+
+    #endregion
 }
-
-public sealed record ReceivingRequest(long Revision, string Environment);
-
-public sealed record RecipientEdit(long Revision, string Environment, string? Beneficiary, string? AccountNumber);
-
-public sealed record CredentialEdit(long Revision, string Environment, string? ApiToken, string? WebhookSecret);
-
-public sealed record RecipientConfirmation(long Revision, string Environment, string AttemptId);

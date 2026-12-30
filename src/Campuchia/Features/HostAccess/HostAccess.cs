@@ -8,35 +8,6 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 
 namespace Campuchia;
 
-public class GoogleLogin(IConfiguration configuration)
-{
-    public string? ClientId => configuration["Google:ClientId"]?.Trim();
-
-    public bool Configured => !string.IsNullOrWhiteSpace(ClientId)
-        && !string.IsNullOrWhiteSpace(configuration["Google:AllowedEmail"]);
-
-
-    public virtual Task<GoogleJsonWebSignature.Payload> Verify(string credential) =>
-        GoogleJsonWebSignature.ValidateAsync(credential,
-            new GoogleJsonWebSignature.ValidationSettings { Audience = [ClientId!] });
-
-    public virtual bool Allows(string email) =>
-        Configured && string.Equals(email, configuration["Google:AllowedEmail"]?.Trim(), StringComparison.OrdinalIgnoreCase);
-
-    public bool CanSignIn(GoogleJsonWebSignature.Payload identity)
-    {
-        if (string.IsNullOrWhiteSpace(identity.Subject) || string.IsNullOrWhiteSpace(identity.Email) || !identity.EmailVerified)
-            return false;
-
-        // Google controls Gmail and hosted Workspace addresses. Other mailboxes can change owners independently.
-        var hostedByGoogle = identity.Email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
-            || !string.IsNullOrWhiteSpace(identity.HostedDomain);
-
-        return hostedByGoogle && Allows(identity.Email);
-    }
-}
-
-
 public sealed class HostAccess(Database database, GoogleLogin google, ILogger<HostAccess> logger)
 {
     private const string Scheme = CookieAuthenticationDefaults.AuthenticationScheme;
@@ -46,39 +17,6 @@ public sealed class HostAccess(Database database, GoogleLogin google, ILogger<Ho
 
     public static long Account(HttpContext context) =>
         long.Parse(context.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-
-    public static void Configure(CookieAuthenticationOptions options)
-    {
-        options.Cookie.Name = "__Host-Campuchia";
-
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-
-        options.Cookie.HttpOnly = true;
-
-        options.Cookie.SameSite = SameSiteMode.Lax;
-
-        options.SlidingExpiration = false;
-
-        options.Events.OnValidatePrincipal = context =>
-        {
-            var access = context.HttpContext.RequestServices.GetRequiredService<HostAccess>();
-
-            if (!access.Active(context.Principal!))
-                context.RejectPrincipal();
-
-            return Task.CompletedTask;
-        };
-
-        options.Events.OnRedirectToLogin = context =>
-        {
-            if (context.Request.Path.StartsWithSegments("/api"))
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            else
-                context.Response.Redirect("/sign-in");
-
-            return Task.CompletedTask;
-        };
-    }
 
     public IResult LoginPage(string message = "", int status = 200)
     {
@@ -201,6 +139,26 @@ public sealed class HostAccess(Database database, GoogleLogin google, ILogger<Ho
 
     #region Sessions
 
+    internal bool Active(ClaimsPrincipal user)
+    {
+        if (user.FindFirstValue(ClaimTypes.Email) is not string email || !google.Allows(email))
+            return false;
+
+        if (user.FindFirstValue("session") is not string key || user.FindFirstValue(ClaimTypes.NameIdentifier) is not string account)
+            return false;
+
+        using var connection = database.Open();
+
+        using var tx = connection.BeginTransaction(deferred: true);
+
+        return tx.Number("""
+            SELECT AccountId FROM HostSessions JOIN Accounts USING (AccountId)
+            WHERE SessionKeyHash = @p0 AND AccountId = @p1 AND ExpiresAt > @p2
+              AND Email = @p3 COLLATE NOCASE
+            """, Hash(key), account, Database.Timestamp(DateTime.UtcNow), email).HasValue;
+    }
+
+
     private long StartSession(GoogleJsonWebSignature.Payload identity, string key, DateTime expires)
     {
         using var connection = database.Open();
@@ -228,25 +186,6 @@ public sealed class HostAccess(Database database, GoogleLogin google, ILogger<Ho
         tx.Commit();
 
         return account;
-    }
-
-    private bool Active(ClaimsPrincipal user)
-    {
-        if (user.FindFirstValue(ClaimTypes.Email) is not string email || !google.Allows(email))
-            return false;
-
-        if (user.FindFirstValue("session") is not string key || user.FindFirstValue(ClaimTypes.NameIdentifier) is not string account)
-            return false;
-
-        using var connection = database.Open();
-
-        using var tx = connection.BeginTransaction(deferred: true);
-
-        return tx.Number("""
-            SELECT AccountId FROM HostSessions JOIN Accounts USING (AccountId)
-            WHERE SessionKeyHash = @p0 AND AccountId = @p1 AND ExpiresAt > @p2
-              AND Email = @p3 COLLATE NOCASE
-            """, Hash(key), account, Database.Timestamp(DateTime.UtcNow), email).HasValue;
     }
 
     private static string Hash(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));

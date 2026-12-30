@@ -6,6 +6,8 @@
 !src/Campuchia/*.cs
 !src/Campuchia/*.csproj
 !src/Campuchia/appsettings.json
+!src/Campuchia/Configuration/
+!src/Campuchia/Configuration/**
 !src/Campuchia/Features/
 !src/Campuchia/Features/**
 !src/Campuchia/Infrastructure/

@@ -15,7 +15,7 @@ Use the Split C in royal purple with a golden yellow slice. Keep the gap open, t
 | Page, surface, divider | `#F7F8FC`, `#FFFFFF`, `#E7E8F1` | Page background, cards and borders respectively |
 | Success, warning, error | `#087E5C`, `#904F07`, `#A32142` | Status text paired with a clear label or icon |
 
-Keep purple dominant. Reserve gold for accents and use the status colors consistently across host and guest views. Reuse the variables in [editor.css](../src/Campuchia/wwwroot/editor.css) where available.
+Keep purple dominant. Reserve gold for accents and use the status colors consistently across host and guest views. Reuse the variables in [editor.css](../src/Campuchia/wwwroot/common/editor.css) where available.
 
 ## Logo files
 

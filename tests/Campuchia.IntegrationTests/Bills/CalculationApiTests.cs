@@ -67,6 +67,9 @@ public class CalculationApiTests(TestHost host) : IClassFixture<TestHost>
 
         request.Headers.TransferEncodingChunked = chunked;
 
+        // Let the server reject a known Content-Length before it closes the connection mid-upload.
+        request.Headers.ExpectContinue = !chunked;
+
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
